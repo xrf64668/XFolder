@@ -14,7 +14,7 @@ open -n .build/bin/XFolder.app
 也可以指定左右窗格的起始目录：
 
 ```sh
-open -n .build/bin/XFolder.app --args "$PWD" "$PWD/docs"
+open -n .build/bin/XFolder.app --args "$PWD" "$PWD/cmd"
 ```
 
 macOS 系统菜单栏提供「文件」「编辑」「显示」「前往」「快捷启动」「工作区」「窗口」和「帮助」。文件命令作用于活动窗格，复制和移动可从子菜单选择目标窗格。按 `⌘1` 到 `⌘4` 切换图标、列表、分栏和画廊，按 `⌘T` 新建窗格标签页。`⌘W` 优先关闭当前窗格标签页，其次关闭工作区标签页，只有一个标签页时关闭窗口。
@@ -63,7 +63,7 @@ Windows 上按 `Delete` 可确认将本机固定磁盘上的项目移入系统�
 
 ```sh
 make tui
-.build/bin/xfolder-tui "$PWD" "$PWD/docs"
+.build/bin/xfolder-tui "$PWD" "$PWD/cmd"
 ```
 
 `Tab` 切换窗格，`↑` / `↓` 选取项目，`Enter` 进入目录，`←` / `→` 浏览历史，`Backspace` 返回上一级，`Ctrl+L` 输入路径，`H` 切换点号开头的项目，`F5` 刷新，`Q` 退出。
@@ -78,7 +78,7 @@ make tui
 
 `make linux-tui` 生成 `xfolder-tui-linux-amd64` 和 `xfolder-tui-linux-arm64`，均位于 `.build/bin/`，可按服务器架构复制并通过 SSH 终端运行。
 
-`make windows-desktop` 构建 Windows amd64，`make windows-arm64-desktop` 构建 Windows ARM64。产物在 `.build/bin/`，运行需要 WebView2。Linux 桌面在目标系统使用 `make desktop`、GTK3 和 WebKitGTK。使用 WebKitGTK 4.1 的系统传入 `DESKTOP_TAGS=webkit2_41`。已有的 `.build/bin/XFolder-linux-musl-arm64` 是 v0.6.2 的 Alpine arm64 实测产物。系统废纸篓的桌面入口使用 GIO 和支持 `trash:///` 的系统文件管理器。[Wails 平台依赖](https://v2.wails.io/docs/gettingstarted/installation/)
+`make windows-desktop` 构建 Windows amd64，`make windows-arm64-desktop` 构建 Windows ARM64。产物在 `.build/bin/`，运行需要 WebView2。Linux 桌面在目标系统使用 `make desktop`、GTK3 和 WebKitGTK。使用 WebKitGTK 4.1 的系统传入 `DESKTOP_TAGS=webkit2_41`。系统废纸篓的桌面入口使用 GIO 和支持 `trash:///` 的系统文件管理器。[Wails 平台依赖](https://v2.wails.io/docs/gettingstarted/installation/)
 
 在 Linux 上使用 `make linux-desktop-package DESKTOP_TAGS=webkit2_41`，可在 `.build/bin/` 生成包含程序和桌面启动项的 tar.gz。Linux 全局快捷键需要支持 GlobalShortcuts 的桌面门户。把包内的 `bin/xfolder` 放到 `PATH` 包含的目录，并将 `share/applications/dev.xfolder.Desktop.desktop` 放到 `~/.local/share/applications/`，使系统能识别 XFolder 的应用标识。GNOME 下默认请求 GTK 客户端窗口装饰。
 
@@ -109,7 +109,6 @@ XFolder 内的构建默认写入 `.build/state.json`，独立安装的程序使�
 
 ```text
 XFolder/
-├── References/          本地可选参考应用包
 ├── cmd/
 │   ├── desktop/         Wails 入口、macOS 包元数据、桌面界面
 │   ├── tui/             终端入口、按键和屏幕绘制
@@ -117,11 +116,10 @@ XFolder/
 ├── internal/browser/    浏览、窗格标签、书签和工作区状态
 ├── internal/fileops/    独占提交、复制暂存和跨盘恢复
 ├── internal/remote/     SFTP、HTTPS WebDAV 及可选 rclone 接口
-├── docs/                参考分析、架构和阶段验收条件
 ├── Makefile             构建与检查入口
 └── go.mod / go.sum      依赖与校验信息
 ```
 
-`make check` 检查 Go 代码。构建产物、模块缓存和编译缓存统一放在 `.build/`。
+`make check` 检查 Go 源码能否编译。构建产物、模块缓存和编译缓存统一放在 `.build/`。
 
-隐藏项识别点号文件以及 macOS／Windows 文件属性，可设作用范围并单独过滤 `.DS_Store`。功能、样式、平台验收、优化和 Bug 统一记录在 [开发进度表](docs/prd-coverage.md)。实现说明见 [参考分析与架构](docs/reference-analysis.md)。
+隐藏项识别点号文件以及 macOS／Windows 文件属性，可设作用范围并单独过滤 `.DS_Store`。

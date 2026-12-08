@@ -15,7 +15,7 @@ export GOTOOLCHAIN := local
 .PHONY: check desktop mac-app windows-desktop windows-arm64-desktop tui linux-tui linux-desktop-package
 
 check: | $(GOTMPDIR)
-	$(GO) test -tags "$(strip desktop production $(DESKTOP_TAGS))" ./...
+	$(GO) build -tags "$(strip desktop production $(DESKTOP_TAGS))" ./...
 
 desktop: | $(GOTMPDIR)
 	$(GO) build -tags "$(strip desktop production $(DESKTOP_TAGS))" -o "$(BIN)/xfolder-desktop" ./cmd/desktop

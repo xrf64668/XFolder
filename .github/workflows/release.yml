@@ -1,0 +1,274 @@
+name: Build and release XFolder
+
+on:
+  push:
+    branches: [main]
+    paths: [cmd/desktop/VERSION]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xfolder-publish
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      number: ${{ steps.read.outputs.number }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: read
+        shell: bash
+        run: |
+          version=$(cat cmd/desktop/VERSION)
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Expected a stable X.Y.Z version in cmd/desktop/VERSION' >&2
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+          fi
+          grep -Fx "## v$version" CHANGELOG.md
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: macOS ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Build disk image
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+          ARCH: ${{ matrix.arch }}
+          MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          test "$(go env GOARCH)" = "$ARCH"
+          identity=-
+          sign_flags=--timestamp=none
+          if [[ -n "${MAC_CERTIFICATE_BASE64}${MAC_CERTIFICATE_PASSWORD}${APPLE_ID}${APPLE_APP_PASSWORD}${APPLE_TEAM_ID}" ]]; then
+            : "${MAC_CERTIFICATE_BASE64:?Set all five macOS signing secrets}"
+            : "${MAC_CERTIFICATE_PASSWORD:?Set all five macOS signing secrets}"
+            : "${APPLE_ID:?Set all five macOS signing secrets}"
+            : "${APPLE_APP_PASSWORD:?Set all five macOS signing secrets}"
+            : "${APPLE_TEAM_ID:?Set all five macOS signing secrets}"
+            keychain="$RUNNER_TEMP/xfolder-signing.keychain-db"
+            certificate="$RUNNER_TEMP/xfolder-signing.p12"
+            password="$(openssl rand -hex 24)"
+            trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -f "$certificate"' EXIT
+            umask 077
+            printf '%s' "$MAC_CERTIFICATE_BASE64" | base64 -D > "$certificate"
+            security create-keychain -p "$password" "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            security import "$certificate" -k "$keychain" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain"
+            identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/ && !found {print $2; found=1}')"
+            test -n "$identity"
+            sign_flags="--timestamp --options runtime"
+            umask 022
+          fi
+          make mac-app MAC_SIGN_IDENTITY="$identity" MAC_SIGN_FLAGS="$sign_flags"
+          app=.build/bin/XFolder.app
+          codesign --verify --deep --strict "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
+          mkdir -p .build/release/disk .build/release/assets
+          ditto "$app" .build/release/disk/XFolder.app
+          ln -s /Applications .build/release/disk/Applications
+          dmg=".build/release/assets/XFolder-v${VERSION}-macos-${ARCH}.dmg"
+          hdiutil create -ov -format UDZO -volname XFolder -srcfolder .build/release/disk "$dmg"
+          hdiutil verify "$dmg"
+          if [[ "$identity" != - ]]; then
+            codesign --force --timestamp --sign "$identity" "$dmg"
+            xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: .build/release/assets/*.dmg
+          if-no-files-found: error
+          include-hidden-files: true
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    needs: version
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Build Windows setup
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $env:CGO_ENABLED = '0'
+          $env:GOOS = 'windows'
+          $env:GOARCH = $env:ARCH
+          New-Item -ItemType Directory -Force .build/release/assets | Out-Null
+          $binary = Join-Path (Resolve-Path .build/release) XFolder.exe
+          go build -tags desktop,production -ldflags=-H=windowsgui -o $binary ./cmd/desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $nsis)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $installer = Join-Path (Resolve-Path .build/release/assets) "XFolder-v$($env:VERSION)-windows-$($env:ARCH)-setup.exe"
+          & $nsis "/DVERSION=$env:VERSION" "/DBINARY=$binary" "/DINSTALLER=$installer" packaging/windows/XFolder.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path $installer -PathType Leaf)) { throw 'NSIS did not create an installer' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-${{ matrix.arch }}
+          path: .build/release/assets/*-setup.exe
+          if-no-files-found: error
+          include-hidden-files: true
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Install desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev desktop-file-utils
+      - name: Build DEB and terminal archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.number }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          make desktop DESKTOP_TAGS=webkit2_41
+          make tui CGO_ENABLED=0
+          package=.build/release/deb
+          assets=.build/release/assets
+          mkdir -p "$package/DEBIAN" "$assets"
+          install -D -m 0755 .build/bin/xfolder-desktop "$package/usr/bin/xfolder"
+          install -D -m 0644 cmd/desktop/dev.xfolder.Desktop.desktop "$package/usr/share/applications/dev.xfolder.Desktop.desktop"
+          desktop-file-validate "$package/usr/share/applications/dev.xfolder.Desktop.desktop"
+          printf '%s\n' 'Package: xfolder' "Version: $VERSION" "Architecture: $ARCH" \
+            'Maintainer: XFolder <xrf64668@users.noreply.github.com>' 'Section: utils' 'Priority: optional' \
+            'Depends: libc6 (>= 2.39), libgtk-3-0t64 | libgtk-3-0, libwebkit2gtk-4.1-0' \
+            'Description: XFolder multi-pane file manager' > "$package/DEBIAN/control"
+          dpkg-deb --build --root-owner-group "$package" "$assets/XFolder-v${VERSION}-linux-${ARCH}.deb"
+          tar -C .build/bin -czf "$assets/XFolder-v${VERSION}-linux-${ARCH}-tui.tar.gz" xfolder-tui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: .build/release/assets/*
+          if-no-files-found: error
+          include-hidden-files: true
+
+  publish:
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: .build/release/assets
+          merge-multiple: true
+      - name: Publish version and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.number }}
+          MAC_SIGNED: ${{ secrets.MAC_CERTIFICATE_BASE64 != '' }}
+        run: |
+          tag="v$VERSION"
+          commit="$(git rev-parse HEAD)"
+          existing="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk '$2 ~ /\^\{\}$/ {peeled=$1; next} {tag=$1} END {print peeled ? peeled : tag}')"
+          if [[ -n "$existing" && "$existing" != "$commit" ]]; then
+            echo "Tag $tag points to a different commit" >&2
+            exit 1
+          fi
+          release="$(gh release view "$tag" --json isDraft,targetCommitish --jq '[.isDraft, .targetCommitish] | @tsv' 2>/dev/null || true)"
+          IFS=$'\t' read -r draft target <<< "$release"
+          if [[ "$draft" == false ]]; then
+            test "$existing" = "$commit"
+            echo "Release $tag already exists"
+            exit 0
+          fi
+          if [[ "$draft" == true && "$existing" != "$commit" && "$target" != "$commit" ]]; then
+            echo "Draft $tag targets a different commit" >&2
+            exit 1
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v heading="## $tag" '$0 == heading { section=1; next } /^## / && section { exit } section { print }' CHANGELOG.md > "$notes"
+          grep -q '[^[:space:]]' "$notes"
+          if [[ "$MAC_SIGNED" != true ]]; then
+            printf '\nmacOS 安装映像使用临时签名，尚未通过 Apple 公证。\n' >> "$notes"
+          fi
+          cd .build/release/assets
+          files=()
+          for arch in amd64 arm64; do
+            files+=("XFolder-$tag-macos-$arch.dmg" "XFolder-$tag-windows-$arch-setup.exe" \
+              "XFolder-$tag-linux-$arch.deb" "XFolder-$tag-linux-$arch-tui.tar.gz")
+          done
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          if [[ "$draft" == true ]]; then
+            gh release upload "$tag" "${files[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "${files[@]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+              --target "$commit" --title "XFolder $tag" --notes-file "$notes" --draft
+          fi
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$notes" --draft=false --latest

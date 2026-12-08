@@ -2081,6 +2081,7 @@ function commandOptions() {
       () => panes[activePane].status("在命令设置中为此项指定系统快捷键，再在打开或保存面板内按该快捷键。"), "", unavailable),
       command("desktop-toggle", "显示或恢复桌面窗口", () => window.go.main.Browser.ToggleMacDesktop(), "", !browsePreferences.desktopLayer)] : []),
     command("workspaces", "工作区", () => openLibrary("workspaces"), "Primary+Shift+KeyW", unavailable),
+    command("check-updates", "检查更新…", openReleaseUpdates),
     command("bookmarks", "目录书签", () => openLibrary("bookmarks"), "", unavailable),
     command("shelf", "暂存架", shelf.open, "Primary+Shift+KeyS"),
     command("floating-shelf", "独立暂存架", () => window.go.main.Browser.OpenFloatingShelf()),

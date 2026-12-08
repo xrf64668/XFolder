@@ -23,6 +23,7 @@ desktop: | $(GOTMPDIR)
 mac-app: | $(GOTMPDIR)
 	mkdir -p "$(BIN)/XFolder.app/Contents/MacOS" "$(BIN)/XFolder.app/Contents/Resources"
 	cp cmd/desktop/Info.plist "$(BIN)/XFolder.app/Contents/Info.plist"
+	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$(cat cmd/desktop/VERSION)" "$(BIN)/XFolder.app/Contents/Info.plist"
 	cp README.md "$(BIN)/XFolder.app/Contents/Resources/README.md"
 	min_version="$$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' cmd/desktop/Info.plist)" && \
 	CGO_CFLAGS="$${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$$min_version" \

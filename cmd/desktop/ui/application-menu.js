@@ -224,6 +224,7 @@ function macApplicationMenu(register, showKeys = false) {
       native("关闭窗口", "performClose:", modal ? undefined : closeWindowKey), native("全部前置", "arrangeInFront:"),
     ], "Window"),
     group("帮助", [
+      command("check-updates", "检查更新…", "arrow.clockwise"),
       native("XFolder 使用指南", "guide", undefined, "book"),
       item("keys", "键盘快捷键…", () => commandSettings.open("keys"), { icon: "keyboard" }),
     ], "Help"),

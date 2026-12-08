@@ -105,8 +105,11 @@ function macApplicationMenu(register, showKeys = false) {
   const userLocations = localMenuLocations.map(location => browse(`location:${location.path}`, location.name, "go", location.path, {
     icon: { 主目录: "house", 桌面: "display", 文稿: "doc", 下载: "arrow.down.circle" }[location.name],
   }));
+  const commandGroup = (label, prefix) => submenu(label, commands.filter(source => source.id.startsWith(prefix))
+    .map(source => command(source.id)));
 
-  const settings = item("settings", "设置…", () => document.querySelector("#browse-settings-open").click());
+  const browseSettingsOpen = () => document.querySelector("#browse-settings-open").click();
+  const settings = item("settings", "设置…", browseSettingsOpen);
   const groups = [
     group("文件", [
       command("create", "新建文件…", "doc.badge.plus", searching),
@@ -128,6 +131,7 @@ function macApplicationMenu(register, showKeys = false) {
         { disabled: fileActionsDisabled || !rows.length || rows.some(i => snapshot.entries[i].symlink), icon: "archivebox" }),
       item("extract", "解压归档…", () => openArchive(index, snapshot, rows, true),
         { disabled: fileActionsDisabled || !isArchiveEntry(entry), icon: "shippingbox" }),
+      item("archive-settings", "归档设置…", () => document.querySelector("#archive-settings-open").click(), { icon: "gearshape" }),
       item("quick-look", "快速查看", () => api.QuickLook(index, snapshot.revision, row),
         { disabled: fileActionsDisabled || !entry, key: "Meta+KeyY", icon: "eye" }),
       separator,
@@ -167,9 +171,11 @@ function macApplicationMenu(register, showKeys = false) {
       separator,
       item("sidebar", sidebar.hidden ? "显示侧栏" : "隐藏侧栏", () => sidebarToggle.click(), { disabled: sidebarToggle.disabled, icon: "sidebar.left" }),
       item("address-visible", addressVisible ? "隐藏地址栏" : "显示地址栏", () => visibilityButton.click(), { icon: "rectangle.topthird.inset.filled" }),
+      item("address-settings", "地址栏设置…", () => preferencesButton.click(), { icon: "gearshape" }),
       submenu("预览位置", [["off", "关闭"], ["shared", "窗口底部"], ["pane", "各窗格独立"]].map(([value, title]) =>
         item(`preview:${value}`, title, () => setBrowse({ preview: value }), { checked: value === "off" ? inspectOff : browsePreferences.preview === value })), "sidebar.right"),
       item("status", browsePreferences.hideStatus ? "显示状态栏" : "隐藏状态栏", () => setBrowse({ hideStatus: !browsePreferences.hideStatus })),
+      item("browse-settings", "浏览设置…", browseSettingsOpen, { icon: "gearshape" }),
       item("toolbar-settings", "自定义工具栏…", () => commandSettings.open("toolbar")),
       separator,
       native("进入全屏幕", "fullscreen", "Ctrl+Meta+KeyF", "arrow.up.left.and.arrow.down.right"),
@@ -187,6 +193,7 @@ function macApplicationMenu(register, showKeys = false) {
       separator,
       command("address", "前往路径…", "location"),
       command("bookmarks", "管理目录书签…", "bookmark"),
+      command("servers", "服务器连接…", "network"),
     ]),
     group("快捷启动", [
       command("launch", "管理快捷启动…", "bolt"),
@@ -205,6 +212,24 @@ function macApplicationMenu(register, showKeys = false) {
       browse("tab-new", "新建窗格标签页", "new-tab", "", { key: "Meta+KeyT", icon: "plus" }),
       browse("tab-close", "关闭当前窗格标签页", "close-tab", String(snapshot?.activeTab),
         { disabled: tabCount < 2, key: "Meta+KeyW", inputs: true }),
+    ]),
+    group("工具", [
+      command("sync", "比较文件夹…", "folder.badge.gearshape"),
+      commandGroup("同步预置", "sync:"),
+      separator,
+      command("shelf", "暂存架", "tray"),
+      command("floating-shelf", "独立暂存架", "tray.full"),
+      command("recovery", "文件恢复记录…", "clock.arrow.circlepath"),
+      command("colors", "文件着色规则…", "paintpalette"),
+      separator,
+      item("command-settings", "命令设置…", () => commandSettings.open(), { icon: "gearshape" }),
+      submenu("更多命令", [
+        commandGroup("书签分组", "bookmark-group:"),
+        commandGroup("新建文件模板", "template:"),
+        commandGroup("快速重命名预置", "rename-preset:"),
+        command("file-panel"),
+        command("desktop-toggle"),
+      ].filter(Boolean), "ellipsis.circle"),
     ]),
     group("窗口", [
       item("new-window", "新建窗口", () => api.OpenWorkspaceWindow(false), { disabled: notReady, key: "Meta+KeyN", icon: "macwindow.badge.plus" }),

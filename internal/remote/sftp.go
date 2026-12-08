@@ -1,0 +1,352 @@
+package remote
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+
+	"xfolder/internal/fileops"
+)
+
+type Profile struct {
+	Program     string `json:"program"`
+	Protocol    string `json:"protocol"`
+	Name        string `json:"name"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	User        string `json:"user"`
+	Fingerprint string `json:"fingerprint"`
+	Auth        string `json:"auth"`
+	KeyFile     string `json:"keyFile"`
+	Start       string `json:"start"`
+	Icon        string `json:"icon,omitempty"`
+	AutoStartup bool   `json:"autoStartup,omitempty"`
+	OnDemand    bool   `json:"onDemand,omitempty"`
+	Credential  string `json:"credential,omitempty"`
+}
+
+type Entry struct {
+	Name      string `json:"name"`
+	Directory bool   `json:"directory"`
+	Regular   bool   `json:"regular"`
+	Size      int64  `json:"size"`
+}
+
+type Directory struct {
+	Writable     bool    `json:"writable"`
+	UniqueUpload bool    `json:"uniqueUpload,omitempty"`
+	Movable      bool    `json:"movable,omitempty"`
+	Shareable    bool    `json:"shareable"`
+	TextEdit     bool    `json:"textEdit"`
+	Path         string  `json:"path"`
+	Items        []Entry `json:"items"`
+}
+
+type Session struct {
+	client    *sftp.Client
+	transport *ssh.Client
+	socket    net.Conn
+}
+
+func (profile Profile) Validate() error {
+	switch profile.Icon {
+	case "", "network", "folder", "storage":
+	default:
+		return errors.New("unknown server icon")
+	}
+	if profile.Credential != "" {
+		if _, err := hex.DecodeString(profile.Credential); err != nil || len(profile.Credential) != 32 || !profile.CanStoreCredential() {
+			return errors.New("invalid saved credential reference")
+		}
+	}
+	if (profile.AutoStartup || profile.OnDemand) && !profile.CanConnectUnattended() {
+		return errors.New("automatic connection requires a saved credential, rclone, SSH Agent or a private key available without a passphrase")
+	}
+	if profile.Protocol == "rclone" {
+		return validateRclone(profile)
+	}
+	if strings.TrimSpace(profile.Name) == "" || strings.TrimSpace(profile.User) == "" ||
+		profile.Host == "" || strings.ContainsAny(profile.Host, "\\/ \t\r\n") || profile.Port < 1 || profile.Port > 65535 {
+		return errors.New("profile requires a name, host, port and user")
+	}
+	if profile.Start != "" && !path.IsAbs(profile.Start) {
+		return errors.New("the remote starting folder must be absolute")
+	}
+	if profile.Protocol == "webdav" {
+		return nil
+	}
+	if profile.Protocol != "" && profile.Protocol != "sftp" {
+		return errors.New("unknown server protocol")
+	}
+	value, marked := strings.CutPrefix(profile.Fingerprint, "SHA256:")
+	digest, err := base64.RawStdEncoding.DecodeString(value)
+	if !marked || err != nil || len(digest) != 32 {
+		return errors.New("use the server's verified SHA256 host key fingerprint")
+	}
+
+	switch profile.Auth {
+	case "password", "key", "agent":
+		return nil
+	}
+	return errors.New("unknown SFTP authentication method")
+}
+
+func (profile Profile) CanConnectUnattended() bool {
+	return profile.Credential != "" && profile.CanStoreCredential() || profile.Protocol == "rclone" ||
+		(profile.Protocol == "" || profile.Protocol == "sftp") && (profile.Auth == "agent" || profile.Auth == "key")
+}
+
+func (profile Profile) CanStoreCredential() bool {
+	return profile.Protocol == "webdav" ||
+		(profile.Protocol == "" || profile.Protocol == "sftp") && (profile.Auth == "password" || profile.Auth == "key")
+}
+
+func Connect(ctx context.Context, profile Profile, secret string) (*Session, error) {
+	if err := profile.Validate(); err != nil {
+		return nil, err
+	}
+	method, closeAuth, err := authentication(ctx, profile, secret)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAuth()
+	config := &ssh.ClientConfig{User: profile.User, Auth: []ssh.AuthMethod{method},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			actual := ssh.FingerprintSHA256(key)
+			if subtle.ConstantTimeCompare([]byte(actual), []byte(profile.Fingerprint)) != 1 {
+				return fmt.Errorf("SFTP host key mismatch: received %s", actual)
+			}
+			return nil
+		}}
+	address := net.JoinHostPort(strings.Trim(profile.Host, "[]"), strconv.Itoa(profile.Port))
+	dialer := net.Dialer{Timeout: 15 * time.Second}
+	socket, err := dialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = socket.Close() })
+	defer stop()
+	_ = socket.SetDeadline(time.Now().Add(20 * time.Second))
+	connection, channels, requests, err := ssh.NewClientConn(socket, address, config)
+	if err != nil {
+		_ = socket.Close()
+		return nil, err
+	}
+	transport := ssh.NewClient(connection, channels, requests)
+	client, err := sftp.NewClient(transport)
+	if err != nil {
+		_ = transport.Close()
+		return nil, err
+	}
+	_ = socket.SetDeadline(time.Time{})
+	if err := ctx.Err(); err != nil {
+		_ = transport.Close()
+		return nil, err
+	}
+	return &Session{client: client, transport: transport, socket: socket}, nil
+}
+
+func authentication(ctx context.Context, profile Profile, secret string) (ssh.AuthMethod, func(), error) {
+	nop := func() {}
+	switch profile.Auth {
+	case "password":
+		return ssh.Password(secret), nop, nil
+	case "key":
+		info, err := os.Stat(profile.KeyFile)
+		if err != nil {
+			return nil, nop, err
+		}
+		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return nil, nop, errors.New("select a regular SSH private key below 1 MiB")
+		}
+		data, err := os.ReadFile(profile.KeyFile)
+		if err != nil {
+			return nil, nop, err
+		}
+		defer clear(data)
+		var signer ssh.Signer
+		if secret != "" {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(secret))
+		} else {
+			signer, err = ssh.ParsePrivateKey(data)
+		}
+		if err != nil {
+			return nil, nop, err
+		}
+		return ssh.PublicKeys(signer), nop, nil
+	case "agent":
+		socket := os.Getenv("SSH_AUTH_SOCK")
+		if socket == "" {
+			return nil, nop, errors.New("SSH_AUTH_SOCK is unavailable")
+		}
+		connection, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
+		if err != nil {
+			return nil, nop, err
+		}
+		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
+		return ssh.PublicKeysCallback(agent.NewClient(connection).Signers), func() { _ = connection.Close() }, nil
+	default:
+		return nil, nop, errors.New("invalid authentication method")
+	}
+}
+
+func (s *Session) Close() error { return s.transport.Close() }
+
+func (s *Session) cancelWith(ctx context.Context) func() {
+	stop := context.AfterFunc(ctx, func() { _ = s.socket.Close() })
+	_ = s.socket.SetDeadline(time.Now().Add(5 * time.Minute))
+	return func() {
+		stop()
+		_ = s.socket.SetDeadline(time.Time{})
+	}
+}
+
+func (s *Session) List(ctx context.Context, directory string) (Directory, error) {
+	defer s.cancelWith(ctx)()
+	if directory == "" {
+		var err error
+		directory, err = s.client.Getwd()
+		if err != nil {
+			return Directory{}, err
+		}
+	}
+	resolved, err := s.client.RealPath(directory)
+	if err != nil {
+		return Directory{}, err
+	}
+	entries, err := s.client.ReadDirContext(ctx, resolved)
+	if err != nil {
+		return Directory{}, err
+	}
+	_, writable := s.client.HasExtension("hardlink@openssh.com")
+	contents := Directory{Writable: writable, Movable: true, Path: resolved, Items: make([]Entry, 0, len(entries))}
+	for _, entry := range entries {
+		contents.Items = append(contents.Items, Entry{entry.Name(), entry.IsDir(), entry.Mode().IsRegular(), entry.Size()})
+	}
+	return contents, nil
+}
+
+func (s *Session) Download(ctx context.Context, source, target string) (fileops.Result, error) {
+	defer s.cancelWith(ctx)()
+	info, err := s.client.Lstat(source)
+	if err != nil {
+		return fileops.Result{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return fileops.Result{}, errors.New("select a regular remote file")
+	}
+	input, err := s.client.Open(source)
+	if err != nil {
+		return fileops.Result{}, err
+	}
+	defer input.Close()
+	return fileops.ReceiveFile(ctx, target, path.Base(source), func(output *os.File) error {
+		size, err := io.Copy(output, input)
+		if err != nil {
+			return err
+		}
+		current, err := s.client.Lstat(source)
+		if err != nil {
+			return err
+		}
+		if size != info.Size() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) || !current.Mode().IsRegular() {
+			return fileops.ErrSourceChanged
+		}
+		return nil
+	})
+}
+
+func (s *Session) ReadPrefix(ctx context.Context, source string, limit int64) ([]byte, error) {
+	defer s.cancelWith(ctx)()
+	info, err := s.client.Lstat(source)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("select a regular file")
+	}
+	input, err := s.client.Open(source)
+	if err != nil {
+		return nil, err
+	}
+	defer input.Close()
+	data, err := io.ReadAll(io.LimitReader(input, limit))
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.client.Lstat(source)
+	if err != nil {
+		return nil, err
+	}
+	if !current.Mode().IsRegular() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		return nil, fileops.ErrSourceChanged
+	}
+	return data, nil
+}
+
+func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destination string) (staging string, operationErr error) {
+	defer s.cancelWith(ctx)()
+	if _, ok := s.client.HasExtension("hardlink@openssh.com"); !ok {
+		return "", errors.New("safe upload requires the SFTP hardlink extension for exclusive publication")
+	}
+	if _, err := s.client.Lstat(destination); err == nil {
+		return "", os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	file, err := os.Open(source.Path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	current, err := file.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !current.Mode().IsRegular() || !os.SameFile(current, source.Info) {
+		return "", fileops.ErrSourceChanged
+	}
+	temp := path.Join(path.Dir(destination), ".xfolder-upload-"+rand.Text())
+	out, err := s.client.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err := s.client.Remove(temp); err != nil {
+			staging = temp
+			operationErr = errors.Join(operationErr, fmt.Errorf("could not remove remote staging file %s: %w", temp, err))
+		}
+	}()
+	size, err := io.Copy(out, file)
+	if err == nil {
+		if _, ok := s.client.HasExtension("fsync@openssh.com"); ok {
+			err = out.Sync()
+		}
+	}
+	if err := errors.Join(err, out.Close()); err != nil {
+		return "", err
+	}
+	after, err := os.Lstat(source.Path)
+	if err != nil || !os.SameFile(current, after) || size != current.Size() || after.Size() != current.Size() || !after.ModTime().Equal(current.ModTime()) {
+		return "", fileops.ErrSourceChanged
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return "", s.client.Link(temp, destination)
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=XFolder
+Comment=Multi-pane file manager
+Exec=xfolder
+TryExec=xfolder
+Terminal=false
+Categories=System;FileManager;

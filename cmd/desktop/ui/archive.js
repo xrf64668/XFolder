@@ -1,0 +1,410 @@
+"use strict";
+
+const archiveSuffix = /\.(tar\.(gz|bz2|lz4|xz|lzma|zst|lz|z)|zip\.001|7z\.001|zip|7z|rar|xz|lz4|lzma|zst|tar|tgz|tbz2|tbz|gz|bz2|ar|deb|rpm|cab|cpio|iso|xar|wim|lha|lzh|lz|z)$/i;
+
+function isArchiveEntry(entry) {
+  return entry?.hasInfo && !entry.directory && !entry.symlink && archiveSuffix.test(entry.name);
+}
+
+async function renderArchiveMembers(container, pane, snapshot, index, current) {
+  const { name } = snapshot.entries[index];
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.textContent = "正在读取归档…";
+  container.replaceChildren(status);
+  try {
+    const items = await window.go.main.Browser.PreviewArchive(pane, snapshot.revision, index);
+    if (!current()) return;
+    const list = document.createElement("ul");
+    list.setAttribute("aria-label", `${name} 内容`);
+    for (const entry of items ?? []) {
+      const row = document.createElement("li");
+      row.textContent = entry.directory ? `${entry.name}/` : entry.name;
+      if (!entry.directory) {
+        const size = document.createElement("small");
+        size.textContent = formatSize(entry.size);
+        row.append(size);
+      }
+      list.append(row);
+    }
+    if (list.children.length) container.replaceChildren(list);
+    else status.textContent = "归档为空";
+  } catch (error) {
+    if (!current()) return;
+    status.textContent = String(error?.message ?? error);
+  }
+  const browse = document.createElement("button");
+  browse.type = "button";
+  browse.textContent = "浏览及解压…";
+  browse.addEventListener("click", () => openArchive(pane, snapshot, [index], true));
+  container.append(browse);
+}
+
+function attachArchiveDisclosure(item, pane, snapshot, index) {
+  const { name } = snapshot.entries[index];
+  const members = document.createElement("div");
+  members.id = `archive-members-${pane}-${snapshot.revision}-${index}`;
+  members.className = "archive-inline";
+  members.hidden = true;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "archive-disclosure";
+  toggle.textContent = "›";
+  toggle.setAttribute("aria-label", `展开 ${name}`);
+  toggle.setAttribute("aria-controls", members.id);
+  toggle.setAttribute("aria-expanded", "false");
+  let ticket = 0;
+  toggle.addEventListener("click", () => {
+    const request = ++ticket;
+    const expanding = members.hidden;
+    members.hidden = !expanding;
+    toggle.setAttribute("aria-expanded", String(expanding));
+    toggle.setAttribute("aria-label", `${expanding ? "收起" : "展开"} ${name}`);
+    if (expanding) renderArchiveMembers(members, pane, snapshot, index, () => members.isConnected && request === ticket);
+  });
+  item.classList.add("archive-row");
+  item.prepend(toggle);
+  item.append(members);
+}
+
+function archivePasswordOptions(select, names, label, selected) {
+  const options = (names ?? []).map(name => new Option(name, name));
+  if (selected && !(names ?? []).includes(selected)) options.push(new Option(`${selected}（当前不可用）`, selected));
+  select.replaceChildren(new Option(label, ""), ...options);
+  select.value = selected;
+}
+
+function bindArchiveSettings(dialog, open) {
+  const form = dialog.querySelector("form");
+  const apply = form.querySelector("button[type=submit]");
+  const close = form.querySelector(".operation-cancel");
+  const status = form.querySelector("[role=status]");
+  const password = form.elements.passwordName;
+  const automatic = form.elements.trySavedPasswords;
+  const unlockButton = form.querySelector("[data-archive-password-unlock]");
+  const bridge = () => window.go.main.Browser;
+  function failed(error) {
+    status.textContent = String(error?.message ?? error);
+    status.hidden = false;
+    status.classList.add("error");
+  }
+  function showPasswordCatalog(catalog, selected) {
+    password.parentElement.hidden = !catalog.available && !selected;
+    automatic.parentElement.hidden = !catalog.available;
+    unlockButton.hidden = !catalog.locked;
+    archivePasswordOptions(password, catalog.names, "不加密", selected);
+  }
+  open.addEventListener("click", async () => {
+    if (open.disabled || document.querySelector("dialog[open]")) return;
+    open.disabled = true;
+    status.hidden = true;
+    try {
+      const prefs = await bridge().ArchivePreferences();
+      if (document.querySelector("dialog[open]")) return;
+      for (const control of form.querySelectorAll("[name]")) {
+        if (control.type === "checkbox") control.checked = Boolean(prefs[control.name]);
+        else control.value = prefs[control.name] || "";
+      }
+      password.parentElement.hidden = !prefs.passwordName;
+      automatic.parentElement.hidden = true;
+      unlockButton.hidden = true;
+      archivePasswordOptions(password, [], "不加密", prefs.passwordName);
+      try {
+        showPasswordCatalog(await bridge().ArchivePasswordCatalog(), prefs.passwordName);
+      } catch (error) {
+        failed(error);
+      }
+      if (!document.querySelector("dialog[open]")) dialog.showModal();
+    } catch (error) {
+      failed(error);
+      if (!document.querySelector("dialog[open]")) dialog.showModal();
+      apply.disabled = true;
+      return;
+    } finally {
+      open.disabled = false;
+    }
+    apply.disabled = false;
+  });
+  unlockButton.addEventListener("click", async () => {
+    apply.disabled = close.disabled = unlockButton.disabled = true;
+    status.hidden = true;
+    try {
+      showPasswordCatalog(await bridge().UnlockArchivePasswordCatalog(), password.value);
+    } catch (error) {
+      failed(error);
+    } finally {
+      apply.disabled = close.disabled = unlockButton.disabled = false;
+    }
+  });
+  close.addEventListener("click", () => { if (!close.disabled) dialog.close(); });
+  dialog.addEventListener("cancel", event => { if (close.disabled) event.preventDefault(); });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (apply.disabled) return;
+    apply.disabled = close.disabled = true;
+    const prefs = Object.fromEntries([...form.querySelectorAll("[name]")].map(control => [
+      control.name, control.type === "checkbox" ? control.checked : control.type === "number" ? Number(control.value) : control.value,
+    ]));
+    try {
+      await bridge().SaveArchivePreferences(prefs);
+      dialog.close();
+    } catch (error) {
+      failed(error);
+    } finally {
+      apply.disabled = close.disabled = false;
+    }
+  });
+}
+
+function bindArchiveDialog(dialog, onFinished, onError) {
+  const form = dialog.querySelector("form");
+  const rows = dialog.querySelector(".archive-items");
+  const options = dialog.querySelector(".archive-options");
+  const source = dialog.querySelector(".archive-source");
+  const status = dialog.querySelector("[role=status]");
+  const apply = dialog.querySelector("button[type=submit]");
+  const close = dialog.querySelector("[data-archive-close]");
+  const external = dialog.querySelector("[data-archive-external]");
+  const reload = dialog.querySelector("[data-archive-reload]");
+  const password = form.elements.archivePassword;
+  const passwordCatalog = form.querySelector(".archive-passwords");
+  const preset = form.elements.archivePasswordPreset;
+  const passwordName = form.elements.archivePasswordName;
+  const savePassword = form.querySelector("[data-archive-password-save]");
+  const removePassword = form.querySelector("[data-archive-password-remove]");
+  const unlockPassword = form.querySelector("[data-archive-password-unlock]");
+  const handleVolume = form.elements.volumeMiB;
+  const directory = form.elements.outputDirectory;
+  const recoverExtracted = form.elements.recoverExtractedSource;
+  const bridge = () => window.go.main.Browser;
+  let selection;
+  let working = false;
+  let generation = 0;
+  let managingPasswords = false;
+  let opening = false;
+
+  function feedback(text = "", failed = false) {
+    status.textContent = text;
+    status.hidden = !text;
+    status.classList.toggle("error", failed);
+  }
+  function selectionChanged() {
+    const selected = rows.querySelectorAll("input:checked").length;
+    apply.textContent = selected ? `提取 ${selected} 项` : "解压全部";
+    recoverExtracted.disabled = selected > 0;
+  }
+  async function dismiss() {
+    if (managingPasswords) return;
+    if (!working) dialog.close();
+    else {
+      close.disabled = true;
+      await bridge().CancelOperation().catch(() => {});
+      feedback("正在取消…");
+    }
+  }
+  close.addEventListener("click", dismiss);
+  dialog.addEventListener("cancel", event => {
+    if (managingPasswords) event.preventDefault();
+    if (working) { event.preventDefault(); dismiss(); }
+  });
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    generation++;
+    password.value = "";
+    passwordName.value = "";
+    preset.value = "";
+  });
+  function passwordControls() {
+    close.disabled = managingPasswords;
+    preset.disabled = managingPasswords || working;
+    password.disabled = Boolean(preset.value) || managingPasswords || working;
+    savePassword.disabled = password.disabled || !password.value || !passwordName.value.trim();
+    removePassword.disabled = preset.disabled || !preset.value;
+    unlockPassword.disabled = preset.disabled;
+  }
+  async function loadPasswords(ticket, selected = "", unlock = false) {
+    const catalog = unlock ? await bridge().UnlockArchivePasswordCatalog() : await bridge().ArchivePasswordCatalog();
+    if (!dialog.open || ticket !== generation) return false;
+    passwordCatalog.hidden = !catalog.available && !selected;
+    unlockPassword.hidden = !catalog.locked;
+    archivePasswordOptions(preset, catalog.names, "手动输入", selected);
+    passwordControls();
+    return (catalog.names ?? []).includes(selected);
+  }
+  async function managePassword(task) {
+    if (working || managingPasswords) return;
+    const ticket = generation;
+    managingPasswords = true;
+    passwordControls();
+    try { await task(ticket); }
+    catch (error) {
+      if (dialog.open && ticket === generation) feedback(String(error?.message ?? error), true);
+    }
+    finally { managingPasswords = false; passwordControls(); }
+  }
+  preset.addEventListener("change", () => {
+    if (preset.value) password.value = "";
+    passwordControls();
+  });
+  password.addEventListener("input", passwordControls);
+  passwordName.addEventListener("input", passwordControls);
+  unlockPassword.addEventListener("click", () => managePassword(ticket => loadPasswords(ticket, preset.value, true)));
+  savePassword.addEventListener("click", () => managePassword(async ticket => {
+    const name = passwordName.value.trim();
+    await bridge().SaveArchivePassword(name, password.value);
+    if (!dialog.open || ticket !== generation) return;
+    password.value = "";
+    passwordName.value = "";
+    const found = await loadPasswords(ticket, name);
+    if (dialog.open && ticket === generation) {
+      feedback(found ? "密码已保存" : "密码已保存，暂时无法从列表中读取", !found);
+    }
+  }));
+  removePassword.addEventListener("click", () => managePassword(async ticket => {
+    const name = preset.value;
+    if (!await bridge().ConfirmAction(`删除已保存的归档密码「${name}」？`)) return;
+    await bridge().RemoveArchivePassword(name);
+    if (!dialog.open || ticket !== generation) return;
+    await loadPasswords(ticket);
+    if (dialog.open && ticket === generation) feedback("已删除已保存密码");
+  }));
+  rows.addEventListener("change", selectionChanged);
+  external.addEventListener("click", () => {
+    const { pane, revision, indices } = selection;
+    bridge().OpenSelected(pane, revision, indices[0]).catch(error => feedback(String(error), true));
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (working || managingPasswords || apply.disabled) return;
+    const { pane, revision, indices, browsing } = selection;
+    const name = form.elements.destination.value;
+    working = true;
+    passwordControls();
+    apply.disabled = external.disabled = true;
+    close.textContent = "取消";
+    feedback("正在处理…");
+    try {
+      const result = browsing
+        ? await bridge().ExtractArchive(pane, revision, indices[0], name, [...rows.querySelectorAll("input:checked")].map(input => input.value), password.value, preset.value, !recoverExtracted.disabled && recoverExtracted.checked)
+        : await bridge().CreateArchive(pane, revision, indices, name, {
+          ...Object.fromEntries(["ignoreHidden", "ignoreTemporary", "omitRoot", "recoverCreatedSources"].map(key => [key, form.elements[key].checked])),
+          password: password.value, volumeMiB: Number(form.elements.volumeMiB.value), directory: directory.value.trim(),
+        }, preset.value);
+      dialog.close();
+      await onFinished(pane, result);
+    } catch (error) {
+      feedback(String(error?.message ?? error), true);
+    } finally {
+      working = false;
+      passwordControls();
+      close.disabled = apply.disabled = external.disabled = false;
+      close.textContent = "关闭";
+    }
+  });
+  reload.addEventListener("click", () => readMembers());
+  return async (pane, snapshot, indices, browsing) => {
+    if (working || opening || document.querySelector("dialog[open]")) return;
+    const entry = snapshot.entries[indices[0]];
+    if (!entry) return;
+    const single = indices.length === 1;
+    let prefs = {};
+    let name = entry.name.replace(archiveSuffix, "");
+    opening = true;
+    try {
+      prefs = await bridge().ArchivePreferences();
+      if (document.querySelector("dialog[open]")) return;
+      if (!browsing) {
+        const extension = entry.name.lastIndexOf(".");
+        const base = prefs.stripExtension && !entry.directory && extension > 0 ? entry.name.slice(0, extension) : entry.name;
+        name = `${single ? base : "归档"}.${prefs.format}`;
+        if (prefs.createDirectly) {
+          const result = await bridge().CreateArchive(pane, snapshot.revision, indices, name, {
+            ...prefs, omitRoot: Boolean(prefs.omitRoot && single && entry.directory),
+          }, prefs.passwordName);
+          await onFinished(pane, result);
+          return;
+        }
+      }
+    } catch (error) {
+      if (!browsing) {
+        onError(pane, error);
+        return;
+      }
+      if (document.querySelector("dialog[open]")) return;
+    } finally {
+      opening = false;
+    }
+    selection = { pane, revision: snapshot.revision, indices, browsing };
+    const ticket = ++generation;
+    rows.hidden = !browsing;
+    options.hidden = browsing;
+    reload.hidden = !browsing;
+    handleVolume.disabled = browsing;
+    handleVolume.parentElement.hidden = browsing;
+    handleVolume.value = prefs.volumeMiB || "";
+    directory.parentElement.hidden = browsing;
+    directory.disabled = browsing;
+    directory.value = prefs.directory ?? "";
+    recoverExtracted.parentElement.hidden = !browsing;
+    recoverExtracted.disabled = !browsing;
+    recoverExtracted.checked = Boolean(prefs.recoverExtractedSource);
+    external.hidden = !browsing;
+    password.value = "";
+    passwordName.value = "";
+    const defaultPassword = browsing ? "" : prefs.passwordName ?? "";
+    unlockPassword.hidden = true;
+    archivePasswordOptions(preset, [], "手动输入", defaultPassword);
+    passwordCatalog.hidden = !defaultPassword;
+    rows.replaceChildren();
+    source.textContent = indices.length === 1 ? entry.name : `${indices.length} 个项目`;
+    dialog.querySelector("h2").textContent = browsing ? "浏览归档" : "创建 ZIP 或 7Z";
+    form.elements.destination.value = name;
+    form.elements.omitRoot.disabled = indices.length !== 1 || !entry.directory;
+    form.elements.omitRoot.checked = Boolean(prefs.omitRoot) && !form.elements.omitRoot.disabled;
+    form.elements.ignoreHidden.checked = Boolean(prefs.ignoreHidden);
+    form.elements.ignoreTemporary.checked = Boolean(prefs.ignoreTemporary);
+    form.elements.recoverCreatedSources.checked = Boolean(prefs.recoverCreatedSources);
+    apply.textContent = browsing ? "解压全部" : "创建";
+    apply.disabled = browsing;
+    feedback(browsing ? "正在读取目录…" : "");
+    dialog.showModal();
+    passwordControls();
+    loadPasswords(ticket, defaultPassword).catch(error => { if (dialog.open && ticket === generation) feedback(String(error?.message ?? error), true); });
+    if (browsing) await readMembers(ticket);
+  };
+
+  async function readMembers(ticket = generation) {
+    if (working || managingPasswords || !selection?.browsing) return;
+    const { pane, revision, indices } = selection;
+    working = true;
+    passwordControls();
+    close.textContent = "取消";
+    rows.replaceChildren();
+    apply.disabled = reload.disabled = true;
+    feedback("正在读取目录…");
+    try {
+      const items = await bridge().ListArchive(pane, revision, indices[0], password.value, preset.value);
+      if (ticket !== generation) return;
+      for (const item of items) {
+        const label = document.createElement("label");
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.value = item.name;
+        const text = document.createElement("span");
+        text.textContent = item.directory ? item.name + "/" : item.size ? `${item.name} · ${formatSize(item.size)}` : item.name;
+        label.append(check, text);
+        rows.append(label);
+      }
+      feedback(items.length ? "" : "归档为空");
+      selectionChanged();
+      apply.disabled = false;
+    } catch (error) {
+      if (ticket === generation) feedback(String(error?.message ?? error), true);
+    } finally {
+      working = false;
+      passwordControls();
+      close.textContent = "关闭";
+      close.disabled = reload.disabled = false;
+    }
+  }
+}

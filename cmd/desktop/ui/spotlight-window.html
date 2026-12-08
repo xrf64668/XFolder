@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-platform="darwin">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Spotlight 搜索</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="spotlight.js" defer></script>
+</head>
+<body class="spotlight-window">
+  <main id="spotlight" aria-labelledby="spotlight-title">
+    <form>
+      <h1 id="spotlight-title">Spotlight 搜索</h1>
+      <label>搜索词<input name="terms" placeholder="多个词用逗号分隔" autofocus></label>
+      <div class="rename-pair">
+        <label>范围<select name="scope"><option value="workspace">工作区</option><option value="folder">指定目录</option><option value="all">全部索引位置</option></select></label>
+        <label>字段<select name="field"><option value="name">名称</option><option value="content">内容</option><option value="comment">访达注释</option><option value="kind">种类</option><option value="tag">访达标签</option></select></label>
+      </div>
+      <label hidden>目录<input name="folder" spellcheck="false"></label>
+      <details>
+        <summary>过滤与行为</summary>
+        <label>匹配多个词<select name="join"><option value="all">均须包含</option><option value="any">包含任一词</option></select></label>
+        <label>排除词<input name="excluded"></label>
+        <label>缩略图<select name="thumbnail"><option value="">关闭</option><option value="small">小</option><option value="medium">中</option></select></label>
+        <div class="rename-pair"><label>扩展名<input name="extension"></label><label>UTI<input name="uti" placeholder="如 public.image"></label></div>
+        <div class="browse-checks"><label><input type="checkbox" name="keepOpen"> 定位后保留结果</label><label><input type="checkbox" name="pinned"> 窗口置顶</label></div>
+      </details>
+      <p role="status" class="operation-feedback" hidden></p>
+      <ul class="spotlight-results" aria-label="Spotlight 结果"></ul>
+      <div class="dialog-actions"><button type="button" class="operation-cancel" data-spotlight-close>关闭</button><button type="submit" class="operation-confirm">搜索</button></div>
+    </form>
+  </main>
+</body>
+</html>

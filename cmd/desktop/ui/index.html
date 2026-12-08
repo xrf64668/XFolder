@@ -1,0 +1,840 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>XFolder</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="search.js" defer></script>
+  <script src="desktop-view.js" defer></script>
+  <script src="address.js" defer></script>
+  <script src="pane-position.js" defer></script>
+  <script src="file-preview.js" defer></script>
+  <script src="file-template.js" defer></script>
+  <script src="archive.js" defer></script>
+  <script src="folder-diff.js" defer></script>
+  <script src="batch-rename.js" defer></script>
+  <script src="shelf.js" defer></script>
+  <script src="folder-display.js" defer></script>
+  <script src="recoveries.js" defer></script>
+  <script src="bookmarks.js" defer></script>
+  <script src="quick-launch.js" defer></script>
+  <script src="commands.js" defer></script>
+  <script src="color-rules.js" defer></script>
+  <script src="connections.js" defer></script>
+  <script src="application-menu.js" defer></script>
+  <script src="browser.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="app-identity">
+      <span class="app-mark" aria-hidden="true"></span>
+      <h1>XFolder</h1>
+      <div class="library-commands" role="group" aria-label="快速导航">
+        <button type="button" id="sidebar-toggle" aria-controls="desktop-sidebar" aria-pressed="false" disabled>位置</button>
+        <button type="button" data-library="bookmarks">书签</button>
+        <button type="button" data-library="workspaces">工作区</button>
+        <button type="button" id="address-visibility" aria-pressed="true">地址栏</button>
+        <button type="button" id="address-settings-open">地址栏设置</button>
+        <button type="button" id="browse-settings-open">浏览设置</button>
+        <button type="button" id="archive-settings-open">归档设置</button>
+        <button type="button" id="compare-folders">比较文件夹</button>
+        <button type="button" id="spotlight-open" hidden>Spotlight</button>
+        <button type="button" id="quick-launch-open">快捷启动</button>
+        <button type="button" id="servers-open">服务器</button>
+        <button type="button" id="command-settings-open">命令设置</button>
+        <div class="custom-toolbar" aria-label="自定义工具栏" hidden></div>
+        <button type="button" id="toolbar-more" aria-controls="toolbar-commands" aria-expanded="false">更多命令</button>
+        <div id="toolbar-commands" class="address-popup" role="group" aria-label="更多命令" hidden></div>
+        <select id="workspace-layout" aria-label="窗格布局" title="窗格布局" disabled>
+          <option value="auto">自动双窗格</option>
+          <option value="left-split">左一右二</option>
+          <optgroup label="一至两个窗格">
+            <option value="single">单窗格</option>
+            <option value="two-columns">左右双窗格</option>
+            <option value="two-rows">上下双窗格</option>
+          </optgroup>
+          <optgroup label="三个窗格">
+            <option value="right-split">左二右一</option>
+            <option value="top-split">上一下二</option>
+            <option value="bottom-split">上二下一</option>
+            <option value="three-columns">三列</option>
+            <option value="three-rows">三行</option>
+          </optgroup>
+          <optgroup label="四个窗格">
+            <option value="grid">四窗格网格</option>
+            <option value="four-columns">四列</option>
+            <option value="four-rows">四行</option>
+          </optgroup>
+        </select>
+      </div>
+    </div>
+    <div class="command-bar">
+      <span class="command-target" id="command-target">左窗格</span>
+      <div class="commands" role="group" aria-label="文件操作" aria-describedby="command-target">
+        <button type="button" data-operation="mkdir" disabled><span class="symbol" aria-hidden="true">+</span><span>新建文件夹</span></button>
+        <button type="button" data-operation="rename" disabled>重命名</button>
+        <button type="button" data-operation="copy" disabled><span class="command-label">复制到右窗格</span><span class="transfer-arrow" aria-hidden="true">→</span></button>
+        <button type="button" data-operation="move" disabled><span class="command-label">移动到右窗格</span><span class="transfer-arrow" aria-hidden="true">→</span></button>
+      </div>
+    </div>
+  </header>
+  <nav id="workspace-tabs" aria-label="窗口工作区标签" hidden></nav>
+  <div id="state-warning" class="state-warning" role="status" hidden></div>
+  <main class="workspace" id="workspace" aria-label="文件窗格">
+    <aside id="desktop-sidebar" class="sidebar" aria-label="位置" hidden>
+      <nav id="desktop-locations" aria-label="本地位置"></nav>
+      <nav id="volume-locations" aria-label="磁盘和网络位置"></nav>
+      <nav id="sidebar-start" class="sidebar-start" aria-label="窗格起始位置" hidden></nav>
+      <nav id="sidebar-servers" class="sidebar-servers sidebar-recent" aria-label="已保存服务器" hidden><h2>服务器</h2><div></div></nav>
+      <nav id="sidebar-bookmarks" aria-label="目录书签" hidden></nav>
+      <nav id="finder-favorites" class="sidebar-recent" aria-label="访达收藏" hidden><h2>访达收藏</h2><div></div></nav>
+      <nav id="finder-searches" class="sidebar-recent" aria-label="智能文件夹" hidden><h2>智能文件夹</h2><div></div></nav>
+      <nav id="finder-tags" class="sidebar-recent" aria-label="访达标签" hidden><h2>访达标签</h2><div></div></nav>
+      <button class="location" type="button" id="shelf-sidebar">暂存架</button>
+      <nav id="sidebar-workspaces" aria-label="已保存工作区" hidden></nav>
+      <nav class="sidebar-recent" id="recent-folders" aria-labelledby="recent-folders-title" hidden>
+        <h2 id="recent-folders-title">最近位置</h2>
+        <div></div>
+      </nav>
+      <nav class="sidebar-recent" id="recent-files" aria-labelledby="recent-files-title" hidden>
+        <h2 id="recent-files-title">最近文件</h2>
+        <div></div>
+      </nav>
+      <nav id="sidebar-rename" aria-labelledby="sidebar-rename-title" hidden>
+        <h2 id="sidebar-rename-title">快速重命名</h2>
+        <div class="sidebar-rename-presets"></div>
+      </nav>
+      <button class="location" type="button" id="refresh-locations">刷新位置</button>
+    </aside>
+    <div class="pane-grid" id="pane-grid" data-layout="auto"></div>
+    <aside id="workspace-inspector" class="file-inspector" aria-label="共享文件预览" hidden></aside>
+    <aside class="sidebar" id="right-sidebar" aria-label="右侧栏" hidden>
+      <nav class="sidebar-mirror" data-mirror="local" aria-label="本地位置"></nav>
+      <nav class="sidebar-mirror" data-mirror="volumes" aria-label="磁盘和网络位置"></nav>
+      <nav class="sidebar-mirror sidebar-start" data-mirror="start" aria-label="窗格起始位置" hidden></nav>
+      <nav class="sidebar-mirror sidebar-servers sidebar-recent" data-mirror="servers" aria-label="已保存服务器" hidden><h2>服务器</h2><div></div></nav>
+      <nav id="right-bookmarks" aria-label="目录书签" hidden></nav>
+      <nav class="sidebar-mirror sidebar-recent" data-mirror="finder-favorites" aria-label="访达收藏" hidden><h2>访达收藏</h2><div></div></nav>
+      <nav class="sidebar-mirror sidebar-recent" data-mirror="finder-searches" aria-label="智能文件夹" hidden><h2>智能文件夹</h2><div></div></nav>
+      <nav class="sidebar-mirror sidebar-recent" data-mirror="finder-tags" aria-label="访达标签" hidden><h2>访达标签</h2><div></div></nav>
+      <button class="location sidebar-mirror" type="button" data-mirror="shelf">暂存架</button>
+      <nav class="sidebar-mirror" data-mirror="workspaces" aria-label="已保存工作区" hidden></nav>
+      <nav class="sidebar-mirror sidebar-recent" data-mirror="recent-folders" aria-label="最近位置" hidden><h2>最近位置</h2><div></div></nav>
+      <nav class="sidebar-mirror sidebar-recent" data-mirror="recent-files" aria-label="最近文件" hidden><h2>最近文件</h2><div></div></nav>
+      <nav class="sidebar-mirror sidebar-recent" data-mirror="rename" aria-label="快速重命名" hidden><h2>快速重命名</h2><div></div></nav>
+      <button class="location sidebar-mirror" type="button" data-mirror="refresh">刷新位置</button>
+    </aside>
+  </main>
+  <template id="pane-template">
+    <section class="pane">
+      <header class="pane-header">
+        <div class="pane-heading">
+          <div class="pane-side"><span class="pane-dot" aria-hidden="true"></span><span class="pane-label"></span></div>
+          <h2 class="folder-title"></h2>
+        </div>
+        <div class="pane-tools" role="group" aria-label="窗格显示选项">
+          <button type="button" data-search-open>搜索</button>
+          <button type="button" data-action="home">主目录</button>
+          <button type="button" data-action="toggle-hidden" aria-pressed="false">隐藏项</button>
+          <button type="button" class="symbol-button" data-action="refresh" aria-label="刷新" title="刷新">↻</button>
+          <button type="button" class="symbol-button" data-pane-position aria-controls="pane-position-menu" aria-expanded="false" aria-label="窗格位置" title="窗格位置">⋯</button>
+        </div>
+      </header>
+      <div class="tab-bar">
+        <div class="tabs" role="tablist"></div>
+        <button type="button" class="tab-add" data-tab="new" aria-label="新建标签页" title="新建标签页">+</button>
+        <select class="view-mode" aria-label="浏览视图">
+          <option value="list">列表</option><option value="icons">图标</option><option value="columns">分栏</option><option value="gallery">画廊</option>
+        </select>
+      </div>
+      <form class="navigation">
+        <div class="navigation-buttons" role="group" aria-label="目录导航">
+          <button type="button" class="symbol-button" data-address-item="hideHistory" data-action="back" aria-label="后退" title="后退">←</button>
+          <button type="button" class="symbol-button" data-address-item="hideHistory" data-action="forward" aria-label="前进" title="前进">→</button>
+          <button type="button" class="symbol-button" data-address-item="hideParent" data-action="parent" aria-label="上一级" title="上一级">↑</button>
+          <button type="button" class="symbol-button" data-address-item="hideRefresh" data-address-refresh aria-label="刷新" title="刷新" hidden>↻</button>
+        </div>
+        <div class="address">
+          <span class="address-icon" aria-hidden="true"></span>
+          <nav class="breadcrumbs" aria-label="路径分段"></nav>
+          <button type="button" class="edit-address" aria-label="编辑路径" title="编辑路径"><span aria-hidden="true">✎</span></button>
+          <input class="path" role="combobox" aria-label="目录路径" aria-autocomplete="list" aria-expanded="false" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="输入目录路径" dir="ltr" hidden>
+          <button type="submit" class="go" hidden>前往</button>
+        </div>
+        <div class="navigation-buttons address-actions" hidden>
+          <button type="button" data-address-item="hideBookmarks" class="address-bookmarks" hidden>书签</button>
+          <button type="button" data-address-item="hideActions" class="address-operations" hidden>操作</button>
+        </div>
+      </form>
+      <div class="folder-recovery" hidden>
+        <span role="status">原目录不可用</span>
+        <button type="button" data-action="refresh">重试</button>
+        <button type="button" data-action="adopt-folder">使用当前目录</button>
+      </div>
+      <div class="pane-search" role="search" hidden>
+        <input type="search" class="search-query" aria-label="搜索文件名" placeholder="搜索文件名" autocomplete="off" spellcheck="false">
+        <select class="search-mode" aria-label="搜索匹配方式"><option value="keyword">关键字</option><option value="glob">通配符</option><option value="regex">正则</option></select>
+        <label><input type="checkbox" class="search-recursive"> 子目录</label>
+        <button type="button" class="search-close" aria-label="关闭搜索" title="关闭搜索">×</button>
+      </div>
+      <div class="listing">
+        <div class="column-parent view-column" hidden></div>
+        <div class="gallery-preview" hidden></div>
+        <div class="file-surface" tabindex="-1" aria-label="文件列表" role="region">
+          <div class="columns" aria-hidden="true"><span>名称</span><span class="size-column">大小</span><span class="modified-column">修改时间</span><span class="posix-mode">权限</span></div>
+          <ul class="entries" aria-label="目录内容"></ul>
+          <ul class="search-results" aria-label="搜索结果" hidden></ul>
+          <div class="empty" hidden><span class="empty-folder" aria-hidden="true"></span><p>没有可显示的项目</p></div>
+        </div>
+        <div class="column-children view-column" hidden></div>
+      </div>
+      <aside class="pane-inspector file-inspector" aria-label="窗格文件预览" hidden></aside>
+      <footer class="pane-footer">
+        <span class="count"></span><button class="folder-display-button" type="button">显示设置</button>
+        <span class="message" role="status"></span>
+      </footer>
+    </section>
+  </template>
+  <div id="pane-position-menu" class="address-popup pane-position-menu" role="group" aria-label="窗格位置" hidden>
+    <div class="pane-context-actions" role="group" aria-label="文件操作" hidden></div>
+    <div class="pane-position-directions" role="group" aria-label="按方向移动">
+      <button type="button" class="address-choice" data-pane-direction="left">向左</button>
+      <button type="button" class="address-choice" data-pane-direction="up">向上</button>
+      <button type="button" class="address-choice" data-pane-direction="down">向下</button>
+      <button type="button" class="address-choice" data-pane-direction="right">向右</button>
+    </div>
+    <div class="pane-position-targets" role="group" aria-label="与指定窗格交换"></div>
+  </div>
+  <dialog id="file-operation" aria-labelledby="operation-title">
+    <form>
+      <h2 id="operation-title"></h2>
+      <p class="operation-item" hidden></p>
+      <dl class="operation-paths">
+        <div><dt class="operation-source-label"></dt><dd class="operation-source"></dd></div>
+        <div class="operation-target-row" hidden><dt>目标</dt><dd class="operation-target"></dd></div>
+      </dl>
+      <label class="name-field" hidden>名称<input name="itemName" spellcheck="false" autocomplete="off"></label>
+      <label hidden>模板<select name="fileTemplate"></select></label>
+      <label hidden>目标窗格<select name="targetPane"></select></label>
+      <label class="name-field" hidden>拖放方式<select name="dropAction"><option value="copy">复制</option><option value="move">移动</option></select></label>
+      <p class="operation-feedback" role="status" hidden></p>
+      <label class="recovery-field" hidden>原件位置<input name="recoveryPath" readonly></label>
+      <div class="dialog-actions">
+        <button type="button" class="operation-cancel">取消</button>
+        <button type="submit" class="operation-confirm"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="library-dialog" aria-labelledby="library-title">
+    <h2 id="library-title"></h2>
+    <form class="workspace-save" hidden>
+      <label>工作区名称<input name="workspaceName" required maxlength="80" autocomplete="off"></label>
+      <button type="submit">保存当前工作区</button>
+    </form>
+    <button type="button" class="bookmark-add" hidden>添加当前目录</button>
+    <div class="workspace-library-actions template-buttons" hidden>
+      <button type="button" data-workspace-tab="new">新工作区标签</button>
+      <button type="button" data-workspace-tab="clone">克隆到标签</button>
+      <button type="button" data-workspace-window="new">新窗口</button>
+      <button type="button" data-workspace-window="clone">克隆到窗口</button>
+    </div>
+    <ul class="library-list"></ul>
+    <p class="library-empty" hidden></p>
+    <p class="library-feedback operation-feedback" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" class="operation-cancel library-close">关闭</button></div>
+  </dialog>
+  <dialog id="address-settings" aria-labelledby="address-settings-title">
+    <form>
+      <h2 id="address-settings-title">地址栏设置</h2>
+      <div class="address-settings-options">
+        <label><input type="checkbox" name="colored"> 使用彩色文件夹图标</label>
+        <label><input type="checkbox" name="bottom"> 显示在窗格底部</label>
+        <label><input type="checkbox" name="hidden" data-invert> 新窗口默认显示</label>
+        <label><input type="checkbox" name="shortHome" data-invert> 展开个人主目录的完整路径</label>
+        <label><input type="checkbox" name="collapseTail"> 路径过长时折叠末尾</label>
+        <label><input type="checkbox" name="expandOnHover"> 悬停展开子目录</label>
+        <fieldset>
+          <legend>显示的控件</legend>
+          <label><input type="checkbox" name="hideHistory" data-invert> 后退与前进</label>
+          <label><input type="checkbox" name="hideParent" data-invert> 上一级</label>
+          <label><input type="checkbox" name="hideRefresh" data-invert> 刷新</label>
+          <label><input type="checkbox" name="hideBookmarks" data-invert> 书签</label>
+          <label><input type="checkbox" name="hideActions" data-invert> 操作</label>
+        </fieldset>
+      </div>
+      <p class="operation-feedback error" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="operation-cancel">取消</button>
+        <button type="submit" class="operation-confirm">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="browse-settings" aria-labelledby="browse-settings-title">
+    <form>
+      <h2 id="browse-settings-title">浏览设置</h2>
+      <nav class="settings-categories" aria-label="设置分类">
+        <button type="button" data-category="appearance">外观</button>
+        <button type="button" data-category="workspace">工作区</button>
+        <button type="button" data-category="sidebar">侧栏</button>
+        <button type="button" data-category="files">文件操作</button>
+        <button type="button" data-category="mac" data-mac-only hidden>macOS 集成</button>
+      </nav>
+      <section data-settings="appearance">
+      <label>配色<select name="theme"><option value="">跟随系统</option><option value="light">Alabaster</option><option value="dark">Obsidian</option></select></label>
+      <label>预览位置<select name="preview"><option value="off">关闭</option><option value="shared">窗口底部共享</option><option value="pane">各窗格独立</option></select></label>
+      <label>侧栏位置<select name="sidebarSide"><option value="left">左侧</option><option value="right">右侧</option><option value="both">两侧</option></select></label>
+      <label>图标尺寸<select name="iconSize"><option value="small">小</option><option value="medium">中</option><option value="large">大</option></select></label>
+      <fieldset>
+        <legend>窗格焦点</legend>
+        <label>焦点对比度<select name="paneFocusContrast"><option value="">标准</option><option value="subtle">较低</option><option value="strong">较高</option></select></label>
+        <div class="browse-checks">
+          <label><input name="highlightPaneAddress" type="checkbox"> 高亮活动窗格地址栏</label>
+          <label><input name="hidePaneBorder" type="checkbox" data-invert> 显示窗格边框</label>
+          <label><input name="squarePaneCorners" type="checkbox"> 使用直角窗格</label>
+        </div>
+      </fieldset>
+      </section>
+      <section data-settings="workspace" hidden>
+      <label>启动时打开<select name="startupWorkspace"></select></label>
+      <fieldset>
+        <legend>新会话默认值</legend>
+        <label>起始目录<input name="startupPath" placeholder="留空使用主目录" spellcheck="false"></label>
+        <label>窗格布局<select name="startupLayout"></select></label>
+        <label>浏览视图<select name="startupView"></select></label>
+      </fieldset>
+      <fieldset>
+        <legend>终端和编辑器</legend>
+        <label>终端应用路径<input name="terminalApplication" spellcheck="false" placeholder="留空使用系统默认"></label>
+        <label>编辑器应用路径<input name="editorApplication" spellcheck="false" placeholder="留空使用系统默认"></label>
+      </fieldset>
+      </section>
+      <section data-settings="mac" hidden>
+      <fieldset data-mac-only hidden>
+        <legend>macOS 桌面、菜单栏和触控栏</legend>
+        <div class="browse-checks">
+          <label><input name="menuBar" type="checkbox"> 显示 XFolder 菜单栏入口</label>
+          <label><input name="menuBarFolder" type="checkbox"> 显示当前目录名称</label>
+          <label><input name="desktopLayer" type="checkbox"> 启用 XFolder 桌面层</label>
+          <label><input name="desktopWithoutIcons" type="checkbox" data-invert> 在桌面层显示项目</label>
+          <label><input name="desktopClickToShow" type="checkbox"> 点击桌面空白处显示或收起应用窗口</label>
+          <label><input name="desktopMenu" type="checkbox"> 在桌面层使用自定义右键命令</label>
+          <label><input name="touchBar" type="checkbox"> 启用可自定义触控栏</label>
+          <label><input name="finderActivity" type="checkbox"> 保持访达活动文件夹同步</label>
+        </div>
+        <label>桌面层目录<input name="desktopFolder" spellcheck="false" placeholder="留空使用系统桌面"></label>
+        <button type="button" id="touchbar-customize">自定义触控栏…</button>
+        <button type="button" id="finder-activity-open">在访达显示活动文件夹…</button>
+      </fieldset>
+      <fieldset data-mac-only data-mac-permissions hidden>
+        <legend>macOS 权限</legend>
+        <p class="operation-feedback" role="status" data-accessibility-status></p>
+        <p class="operation-feedback" role="status" data-disk-access-status></p>
+        <div class="template-buttons">
+          <button type="button" data-privacy-page="request">请求辅助功能授权…</button>
+          <button type="button" data-privacy-page="accessibility">辅助功能设置…</button>
+          <button type="button" data-privacy-page="disk">完全磁盘访问设置…</button>
+        </div>
+      </fieldset>
+      </section>
+      <section data-settings="files" hidden>
+      <fieldset>
+        <legend>隐藏项</legend>
+        <label>作用域<select name="hiddenScope"><option value="tab">当前标签</option><option value="pane">同窗格全部标签</option><option value="window">当前工作区</option><option value="application">全应用默认</option></select></label>
+        <div class="browse-checks">
+          <label><input name="forgetHidden" type="checkbox" data-invert> 重启后记忆隐藏项设置</label>
+          <label><input name="hideDSStore" type="checkbox"> 单独隐藏 .DS_Store</label>
+        </div>
+      </fieldset>
+      </section>
+      <section data-settings="sidebar" hidden>
+      <fieldset class="browse-checks">
+        <legend>侧栏分组</legend>
+        <label><input name="hideVolumes" type="checkbox" data-invert> 磁盘和网络位置</label>
+        <label><input name="hideSidebarBookmarks" type="checkbox" data-invert> 目录书签</label>
+        <label><input name="hideSidebarWorkspaces" type="checkbox" data-invert> 已保存工作区</label>
+        <label><input name="hideSidebarShelf" type="checkbox" data-invert> 暂存架</label>
+        <label><input name="hideSidebarRename" type="checkbox" data-invert> 快速重命名</label>
+        <label><input name="hideSidebarStart" type="checkbox" data-invert> 窗格起始位置</label>
+        <label><input name="hideSidebarServers" type="checkbox" data-invert> 已保存服务器</label>
+        <label data-mac-only><input name="showFinderFavorites" type="checkbox"> 访达收藏</label>
+        <label data-mac-only><input name="showFinderSearches" type="checkbox"> 智能文件夹</label>
+        <label data-mac-only><input name="showFinderTags" type="checkbox"> 访达标签</label>
+        <label><input name="hideVolumeCapacity" type="checkbox" data-invert> 显示卷容量</label>
+        <label><input name="sidebarMirror" type="checkbox"> 两侧栏显示相同分组</label>
+        <label><input name="sidebarOwnPane" type="checkbox"> 双栏布局在同侧窗格打开位置</label>
+        <label><input name="sidebarMonochrome" type="checkbox"> 使用灰度书签</label>
+        <label><input name="autoHideUnmount" type="checkbox"> 自动隐藏推出按钮</label>
+        <label><input name="skipUnmountConfirm" type="checkbox" data-invert> 推出磁盘前确认</label>
+        <label><input name="confirmBookmarkDrop" type="checkbox"> 拖放调整书签前确认</label>
+        <label><input name="forgetBookmarkGroups" type="checkbox" data-invert> 记住书签分组展开状态</label>
+      </fieldset>
+      <fieldset class="browse-checks">
+        <legend>最近使用</legend>
+        <label><input name="trackRecentFolders" type="checkbox"> 记录并显示最近位置</label>
+        <label><input name="trackRecentFiles" type="checkbox"> 记录并显示最近文件</label>
+        <label><input name="recentIncludeHidden" type="checkbox"> 包含隐藏项目</label>
+      </fieldset>
+      </section>
+      <section data-settings="files" hidden>
+      <div class="browse-checks">
+        <label><input name="windowsKeys" type="checkbox"> 使用 Windows 文件操作键位</label>
+        <label><input name="showFileTemplates" type="checkbox"> 在右键菜单展开文件模板</label>
+        <label><input name="advancedRename" type="checkbox"> 批量重命名默认使用高级模式</label>
+        <label><input name="hideStatus" type="checkbox" data-invert> 显示状态栏</label>
+        <label><input name="folderSizes" type="checkbox"> 计算所选目录大小</label>
+        <label><input name="doubleClickParent" type="checkbox"> 双击文件区空白处返回上一级</label>
+        <label><input name="temporary" type="checkbox"> 临时会话，仅手动保存命名工作区</label>
+      </div>
+      </section>
+      <p class="operation-feedback error" role="status" hidden></p>
+      <div class="dialog-actions"><button class="operation-cancel" type="button">取消</button><button class="operation-confirm" type="submit">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="file-hashes" aria-labelledby="file-hashes-title">
+    <h2 id="file-hashes-title">文件哈希</h2>
+    <p class="operation-feedback" role="status"></p>
+    <div class="hash-results"></div>
+    <div class="dialog-actions">
+      <button class="operation-cancel" type="button" data-hash-compare>选择对照文件</button>
+      <button class="operation-cancel" type="button" data-hash-close>关闭</button>
+    </div>
+  </dialog>
+  <dialog id="file-templates" aria-labelledby="file-templates-title">
+    <form>
+      <h2 id="file-templates-title">管理文件模板</h2>
+      <label>已有模板<select name="previous"></select></label>
+      <label>模板名称<input name="name" spellcheck="false" required></label>
+      <label>文件名格式<input name="filename" placeholder="笔记 $date(yyyy-MM-dd).md" spellcheck="false" required></label>
+      <label>模板文件<input name="source" readonly placeholder="留空以使用下方文本"></label>
+      <div class="template-buttons"><button type="button" data-template-pick>选择文件</button><button type="button" data-template-clear>清除文件</button></div>
+      <label>文本编码<select name="encoding"><option value="utf8">UTF-8</option><option value="utf8-bom">UTF-8 BOM</option><option value="utf16le">UTF-16 LE</option><option value="utf16be">UTF-16 BE</option></select></label>
+      <label>初始文本<textarea name="text" rows="4"></textarea></label>
+      <p class="operation-feedback" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="operation-cancel" type="button" data-template-delete>移除模板</button>
+        <button class="operation-cancel" type="button" data-template-close>关闭</button>
+        <button class="operation-confirm" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="servers" aria-labelledby="servers-title">
+    <form>
+      <h2 id="servers-title">服务器连接</h2>
+      <button type="button" data-server-dock>停靠在本地窗格旁</button>
+      <div class="server-transfer-target" data-server-local-drop>
+        <p>本地窗格 <span class="server-local-target"></span></p>
+        <button type="button" data-server-drag-local draggable="true" hidden></button>
+      </div>
+      <details>
+        <summary>在系统中连接网络共享</summary>
+        <label>共享地址<input name="shareURL" placeholder="smb://server/share" spellcheck="false"></label>
+        <button type="button" data-server-system>交给系统文件管理器</button>
+        <button type="button" data-server-mount>连接为系统位置</button>
+      </details>
+      <details class="server-profile" open>
+        <summary>连接配置</summary>
+        <label>已保存服务器<select name="profile"></select></label>
+        <label>协议<select name="protocol"><option value="sftp">SFTP</option><option value="webdav">WebDAV HTTPS</option><option value="rclone">rclone（FTP、FTPS、网盘、对象存储）</option></select></label>
+        <div class="rename-pair">
+          <label>名称<input name="name"></label><label class="server-user">用户<input name="user" autocomplete="username"></label>
+          <label><span class="server-host-label">主机</span><input name="host" spellcheck="false"></label><label class="server-port">端口<input name="port" type="number" value="22" min="1" max="65535"></label>
+        </div>
+        <div class="sftp-auth-options">
+        <label>已核验的主机指纹<input name="fingerprint" placeholder="SHA256:…" spellcheck="false"></label>
+        <label>登录方式<select name="auth"><option value="password">密码</option><option value="key">私钥</option><option value="agent">SSH Agent</option></select></label>
+        <label>私钥路径<input name="keyFile" spellcheck="false"></label>
+        </div>
+        <div class="rclone-options" hidden>
+          <label>rclone 配置文件<input name="rcloneConfig" spellcheck="false"></label>
+          <label>rclone 可执行文件<input name="program" placeholder="留空自动检测" spellcheck="false"></label>
+          <button type="button" data-rclone-configure>配置或登录 rclone 远端…</button>
+        </div>
+        <label class="server-password">密码或私钥口令<input name="secret" type="password" autocomplete="off"></label>
+        <label data-server-remember><input name="remember" type="checkbox">将凭据保存到系统凭据库</label>
+        <label>远程起始目录<input name="start" placeholder="留空使用远程主目录"></label>
+        <label>服务器图标<select name="icon"><option value="">默认</option><option value="network">网络</option><option value="folder">文件夹</option><option value="storage">存储</option></select></label>
+        <div class="browse-checks" data-server-automatic hidden>
+          <label><input name="autoStartup" type="checkbox">设为启动连接</label>
+          <label><input name="onDemand" type="checkbox">从侧栏打开时自动连接</label>
+        </div>
+        <div class="template-buttons"><button type="button" data-server-save>保存</button><button type="button" data-server-remove>移除</button><button type="submit" class="operation-confirm">连接</button></div>
+      </details>
+      <section class="server-directory" hidden aria-label="远程目录">
+        <p data-server-connected></p>
+        <label>远程路径<input name="remotePath" spellcheck="false"></label>
+        <div class="template-buttons"><button type="button" data-server-go>前往</button><button type="button" data-server-parent>上一级</button><button type="button" data-server-disconnect>断开</button></div>
+        <div class="server-transfer-target" data-server-remote-drop>
+          <ul class="server-items library-list"></ul>
+        </div>
+        <label class="browse-checks"><input type="checkbox" name="moveFiles"> 传输成功后，将原件保留到恢复区</label>
+        <div class="template-buttons" data-remote-move-group>
+          <label>本服务器目标目录<input name="moveDirectory" spellcheck="false" placeholder="/目标目录"></label>
+          <button type="button" data-server-move>移动远程所选</button>
+        </div>
+        <div class="template-buttons">
+          <button type="button" data-server-preview>预览文本</button>
+          <button type="button" data-server-preview-clear hidden>清空预览</button>
+          <button type="button" data-server-edit hidden>编辑文本</button>
+          <button type="button" data-server-external-open disabled>用默认编辑器打开草稿</button>
+        </div>
+        <pre class="server-preview shelf-digests" hidden></pre>
+        <section class="server-edit" hidden>
+          <label>远程文本草稿<textarea name="serverText" rows="9" spellcheck="false"></textarea></label>
+          <div class="template-buttons">
+            <button type="button" data-server-save-text>保存到服务器</button>
+            <button type="button" data-server-discard-text>放弃草稿</button>
+          </div>
+        </section>
+        <div class="template-buttons" data-server-external-actions hidden>
+          <button type="button" data-server-external-publish>提交外部草稿</button>
+          <button type="button" data-server-external-keep>保留为本地草稿</button>
+        </div>
+        <div class="template-buttons"><button type="button" data-server-download>下载所选到本地窗格</button><button type="button" data-server-shelf>加入暂存架</button><button type="button" data-server-upload>上传本地所选</button></div>
+        <details class="server-share" hidden>
+          <summary>公开分享链接</summary>
+          <p>任何获得链接的人都可能访问此文件，有效期由存储服务决定。</p>
+          <button type="button" data-server-share>生成公开链接</button>
+          <label data-server-link hidden>分享链接<input name="publicLink" type="url" readonly></label>
+          <button type="button" data-server-copy-link hidden>拷贝链接</button>
+        </details>
+        <details class="server-copy" hidden>
+          <summary>传输所选文件到另一台服务器</summary>
+          <label>目标服务器<select name="copyProfile"></select></label>
+          <label>目标目录<input name="copyDirectory" spellcheck="false" placeholder="绝对路径"></label>
+          <label>目标密码或私钥口令<input name="copySecret" type="password" autocomplete="off"></label>
+          <button type="button" data-server-copy disabled>确认复制</button>
+        </details>
+      </section>
+      <p class="operation-feedback" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" data-server-close class="operation-cancel">关闭</button></div>
+    </form>
+  </dialog>
+  <dialog id="file-colors" aria-labelledby="file-colors-title">
+    <form>
+      <h2 id="file-colors-title">文件着色规则</h2>
+      <div class="browse-checks">
+        <label><input name="enabled" type="checkbox"> 启用</label>
+        <label><input name="selected" type="checkbox"> 选中项也应用</label>
+        <label><input name="combine" type="checkbox"> 匹配多个规则时叠加</label>
+      </div>
+      <label>规则<select name="rule"></select></label>
+      <fieldset class="file-color-fields">
+        <label>规则名称<input name="name"></label>
+        <div class="rename-pair">
+          <label>文件类别<select name="kind"><option value="">任意</option><option value="folder">文件夹</option><option value="code">代码</option><option value="document">文档</option><option value="media">媒体</option><option value="archive">归档</option><option value="system">其他</option></select></label>
+          <label>名称匹配<select name="nameMatch"><option value="">包含</option><option value="starts">开头</option><option value="ends">结尾</option><option value="equals">相等</option><option value="regex">正则表达式</option></select></label>
+          <label>名称条件<input name="contains"></label>
+          <label>扩展名<input name="extensions" placeholder="txt,md"></label>
+          <label>最小字节数<input type="number" name="minBytes" min="0"></label>
+          <label>最大字节数<input type="number" name="maxBytes" min="0"></label>
+          <label>修改日期起<input type="date" name="after"></label>
+          <label>修改日期止<input type="date" name="before"></label>
+          <label>修改距今<input name="modifiedAge" placeholder="&lt; 1h" maxlength="40"></label>
+          <label>创建距今<input name="createdAge" placeholder="&gt; 1d" maxlength="40"></label>
+          <label>添加距今<input name="addedAge" placeholder="&gt; 30m" maxlength="40"></label>
+          <label>宽度（像素）<input name="width" placeholder="&gt; 1080" maxlength="40"></label>
+          <label>高度（像素）<input name="height" placeholder="&gt; 960" maxlength="40"></label>
+          <label>持续时间<input name="duration" placeholder="&gt; 1m" maxlength="40"></label>
+          <label>文字颜色<input name="text" placeholder="#2563EB" maxlength="7"></label>
+          <label>背景颜色<input name="background" placeholder="#EBF2FF" maxlength="7"></label>
+        </div>
+      </fieldset>
+      <div class="template-buttons"><button type="button" data-color-add>应用到列表</button><button type="button" data-color-up>提高优先级</button><button type="button" data-color-remove>移除规则</button></div>
+      <p class="operation-feedback error" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" class="operation-cancel" data-color-close>取消</button><button type="submit" class="operation-confirm">保存规则</button></div>
+    </form>
+  </dialog>
+  <dialog id="command-settings" aria-labelledby="command-settings-title">
+    <form>
+      <h2 id="command-settings-title">命令设置</h2>
+      <label>编辑<select name="mode"><option value="toolbar">工具栏</option><option value="menu">右键菜单</option><option value="keys">快捷键</option></select></label>
+      <div class="command-collections">
+        <div class="browse-checks" data-default-toolbar><label><input name="keepDefaultToolbar" type="checkbox"> 保留默认文件操作工具栏</label></div>
+        <div class="browse-checks" data-menu-preferences hidden>
+          <label><input name="keepDefaultMenu" type="checkbox"> 保留默认文件菜单</label>
+          <label><input name="showMenuIcons" type="checkbox"> 显示菜单图标</label>
+          <label><input name="showMenuSelection" type="checkbox"> 显示选中项目数量</label>
+          <label><input name="expandQuickLaunches" type="checkbox"> 展开快捷启动命令</label>
+        </div>
+        <label>可添加的命令<select name="command"></select></label>
+        <label>已添加的命令<select name="ordered" size="5"></select></label>
+        <label>分组名称<input name="group"></label>
+        <label data-menu-icon hidden>菜单图标<input name="menuIcon" maxlength="12" placeholder="例如 ↗"></label>
+        <div class="template-buttons">
+          <button type="button" data-command-add>添加</button><button type="button" data-command-up>上移</button><button type="button" data-command-down>下移</button><button type="button" data-command-remove>移除</button>
+        </div>
+      </div>
+      <div class="command-keys" hidden>
+        <label>命令<select name="keySource"></select></label>
+        <label>主快捷键<input name="primary" readonly placeholder="按键录入，Delete 清除"></label>
+        <label>副快捷键<input name="secondary" readonly placeholder="按键录入，Delete 清除"></label>
+        <div class="browse-checks" data-global-shortcuts><label><input name="globalShortcut" type="checkbox"> 在系统范围启用</label></div>
+      </div>
+      <p class="operation-feedback" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" class="operation-cancel" data-command-reset>恢复默认</button><button type="button" class="operation-cancel" data-command-close>取消</button><button type="submit" class="operation-confirm">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="quick-launch" aria-labelledby="quick-launch-title">
+    <h2 id="quick-launch-title">快捷启动</h2>
+    <ul class="library-list quick-launch-items" aria-label="启动项目"></ul>
+    <form>
+      <label>名称<input name="name" required></label>
+      <div class="rename-pair">
+        <label>图标<input name="icon" maxlength="8"></label>
+        <label>类别<select name="type"><option value="app">应用</option><option value="exec">可执行程序</option><option value="shortcut">macOS 快捷指令</option><option value="service">macOS 服务</option></select></label>
+      </div>
+      <label><span data-launch-program>程序路径</span><input name="program" required spellcheck="false"></label>
+      <p data-launch-service-help hidden>输入访达「服务」菜单显示的名称。调用时，系统服务会收到选中的文件或文件夹。</p>
+      <label>参数<textarea name="args" rows="3" spellcheck="false" placeholder="每行一个参数。变量 $path、$selected、$paths、$stash_items"></textarea></label>
+      <div class="template-buttons"><button type="button" data-launch-new>新建</button><button type="button" data-launch-remove>移除</button><button type="submit" class="operation-confirm">保存</button></div>
+    </form>
+    <p class="operation-feedback" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" class="operation-cancel" data-launch-close>关闭</button></div>
+  </dialog>
+  <dialog id="bookmark-editor" aria-labelledby="bookmark-editor-title">
+    <form>
+      <h2 id="bookmark-editor-title">编辑书签</h2>
+      <p class="bookmark-path"></p>
+      <label>名称<input name="name" spellcheck="false"></label>
+      <div class="bookmark-entry-fields">
+        <label>分组<input name="group" spellcheck="false" placeholder="留空表示不分组"></label>
+        <label>颜色<select name="color"><option value="">默认</option><option value="folder">蓝</option><option value="code">青</option><option value="document">橙</option><option value="media">紫</option><option value="archive">金</option><option value="file">灰</option></select></label>
+      </div>
+      <p class="operation-feedback error" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" data-bookmark-preview class="operation-cancel" hidden>速览</button><button type="button" data-bookmark-remove class="operation-cancel">移除</button><button type="button" data-bookmark-close class="operation-cancel">关闭</button><button type="submit" class="operation-confirm">保存</button></div>
+    </form>
+  </dialog>
+  <dialog id="file-recoveries" aria-labelledby="file-recoveries-title">
+    <h2 id="file-recoveries-title">文件恢复记录</h2>
+    <p class="recoveries-empty" hidden>暂无待处理的原件</p>
+    <ul class="library-list" aria-label="恢复记录"></ul>
+    <div class="file-operation-history rename-history-items" hidden></div>
+    <form hidden>
+      <dl class="operation-paths">
+        <div><dt>原路径</dt><dd class="original-path"></dd></div>
+        <div><dt>恢复区</dt><dd class="recovery-path"></dd></div>
+        <div><dt>活动窗格</dt><dd class="current-path"></dd></div>
+      </dl>
+      <label>恢复到<select name="recoveryDestination"><option value="original">原目录</option><option value="current">活动窗格</option></select></label>
+      <button type="submit" class="operation-confirm">确认恢复</button>
+    </form>
+    <p class="operation-feedback" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" class="operation-cancel" data-open-system-trash hidden>打开系统废纸篓</button><button type="button" class="operation-cancel" data-operation-history>文件操作日志</button><button type="button" class="operation-cancel" data-recoveries-close>关闭</button></div>
+  </dialog>
+  <dialog id="folder-display" aria-labelledby="folder-display-title">
+    <form>
+      <h2 id="folder-display-title">文件夹显示设置</h2>
+      <p class="display-path"></p>
+      <label>视图<select name="view"><option value="list">列表</option><option value="icons">图标</option><option value="columns">分栏</option><option value="gallery">画廊</option></select></label>
+      <label>排序<select name="sort"><option value="name">名称</option><option value="size">大小</option><option value="modified">修改时间</option><option value="kind">种类</option></select></label>
+      <label>分组<select name="group"><option value="none">不分组</option><option value="kind">按种类</option></select></label>
+      <label>POSIX 权限列<select name="mode"><option value="auto">系统默认</option><option value="show">显示</option><option value="hide">隐藏</option></select></label>
+      <div class="browse-checks">
+        <label><input type="checkbox" name="descending"> 降序</label>
+        <label><input type="checkbox" name="hideSize"> 隐藏大小</label>
+        <label><input type="checkbox" name="hideModified"> 隐藏修改时间</label>
+      </div>
+      <p class="operation-feedback error" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" class="operation-cancel" data-display-reset>恢复默认</button><button type="button" class="operation-cancel" data-display-close>关闭</button><button type="submit" class="operation-confirm">保存该目录设置</button></div>
+    </form>
+  </dialog>
+  <div id="shelf-drag-target" aria-hidden="true" hidden>拖到这里加入暂存架</div>
+  <dialog id="shelf" aria-labelledby="shelf-title" style="--wails-drop-target: drop">
+    <h2 id="shelf-title">暂存架</h2>
+    <p>传输目标 <span class="shelf-target"></span></p>
+    <p class="shelf-empty">暂无暂存项目</p>
+    <ul class="shelf-items" aria-label="暂存项目"></ul>
+    <form class="shelf-rename" hidden>
+      <div class="shelf-rename-fields"></div>
+      <div class="template-buttons">
+        <button type="button" data-shelf-rename-cancel>取消</button>
+        <button type="submit" class="operation-confirm">确认重命名</button>
+      </div>
+    </form>
+    <p class="operation-feedback" role="status" hidden></p>
+    <div class="template-buttons">
+      <button type="button" data-shelf-add>添加文件…</button>
+      <button type="button" data-shelf-clipboard>从剪贴板添加</button>
+      <button type="button" data-shelf-remove>移除所选</button>
+      <button type="button" data-shelf-rename>重命名所选…</button>
+      <button type="button" data-shelf-clear>清空</button>
+      <button type="button" data-shelf-share hidden>系统分享</button>
+      <select data-shelf-service aria-label="文件服务" hidden><option value="">文件服务…</option></select>
+      <button type="button" data-shelf-hashes>计算哈希</button>
+    </div>
+    <pre class="shelf-digests" hidden></pre>
+    <details>
+      <summary>从网页添加</summary>
+      <label>HTTPS 文件地址<input class="shelf-url" type="url" spellcheck="false"></label>
+      <button type="button" data-shelf-url>下载到暂存架</button>
+    </details>
+    <div class="dialog-actions">
+      <button type="button" data-shelf-float>独立浮窗</button>
+      <button type="button" class="operation-cancel" data-shelf-close>关闭</button>
+      <button type="button" class="operation-cancel" data-shelf-copy>复制所选…</button>
+      <button type="button" class="operation-confirm" data-shelf-move>移动所选…</button>
+    </div>
+  </dialog>
+  <dialog id="rename-history" aria-labelledby="rename-history-title">
+    <h2 id="rename-history-title">批量重命名日志</h2>
+    <div class="rename-history-items"></div>
+    <p class="operation-feedback" role="status" hidden></p>
+    <div class="dialog-actions"><button type="button" class="operation-cancel" data-rename-history-close>关闭</button></div>
+  </dialog>
+  <dialog id="batch-rename" aria-labelledby="batch-rename-title">
+    <form>
+      <h2 id="batch-rename-title">批量重命名</h2>
+      <button type="button" class="operation-cancel" data-rename-mode aria-expanded="false">高级规则</button>
+      <fieldset class="rename-fields" hidden>
+        <label>名称格式<input name="pattern" placeholder="$name-$n，支持 $width、$height、$artist、$track、$genre" spellcheck="false"></label>
+        <div class="rename-pair">
+          <label>查找<input name="find" spellcheck="false"></label>
+          <label>替换<input name="replace" spellcheck="false"></label>
+          <label>序号起点<input name="start" type="number" min="0" max="1000000000" value="1"></label>
+          <label>序号位数<input name="width" type="number" min="0" max="12" value="2"></label>
+          <label>序号步长<input name="step" type="number" min="1" max="1000000000" value="1"></label>
+          <label>日期来源<select name="dateSource"><option value="">当前时间</option><option value="modified">文件修改时间</option><option value="created">文件创建时间</option></select></label>
+          <label>缺项占位文本<input name="missingValue" spellcheck="false"></label>
+          <label>重名后缀<input name="conflictSuffix" placeholder=" $n" maxlength="80" spellcheck="false"></label>
+          <label>原名大小写<select name="nameCase"><option value="">保持</option><option value="lower">小写</option><option value="upper">大写</option></select></label>
+          <label>扩展名改为<input name="extension" spellcheck="false" placeholder="留空保持"></label>
+        </div>
+        <div class="browse-checks">
+          <label><input name="regex" type="checkbox"> 正则表达式</label>
+          <label><input name="withExtension" type="checkbox"> 同时处理扩展名</label>
+          <label><input name="skipEmpty" type="checkbox"> 缺少元数据时跳过</label>
+          <label><input name="suffixConflicts" type="checkbox"> 为重名追加数字</label>
+          <label><input name="removeExtension" type="checkbox"> 移除扩展名</label>
+        </div>
+        <details>
+          <summary>截取原名与添加文本</summary>
+          <div class="rename-pair">
+            <label>原名前缀<input name="namePrefix" spellcheck="false"></label>
+            <label>原名后缀<input name="nameSuffix" spellcheck="false"></label>
+            <label>原名从第几字符开始<input name="nameStart" type="number" min="1" placeholder="从头开始"></label>
+            <label>原名保留字符数<input name="nameLength" type="number" min="1" placeholder="保留到末尾"></label>
+          </div>
+        </details>
+        <details>
+          <summary>处理格式化名称</summary>
+          <div class="rename-pair">
+            <label>查找结果文本<input name="afterFind" spellcheck="false"></label>
+            <label>替换结果文本<input name="afterReplace" spellcheck="false"></label>
+            <label>结果大小写<select name="resultCase"><option value="">保持</option><option value="lower">小写</option><option value="upper">大写</option></select></label>
+            <label><input name="afterRegex" type="checkbox"> 正则表达式</label>
+            <label>结果前缀<input name="resultPrefix" spellcheck="false"></label>
+            <label>结果后缀<input name="resultSuffix" spellcheck="false"></label>
+            <label>结果从第几字符开始<input name="resultStart" type="number" min="1" placeholder="从头开始"></label>
+            <label>结果保留字符数<input name="resultLength" type="number" min="1" placeholder="保留到末尾"></label>
+          </div>
+        </details>
+        <details>
+          <summary>预置</summary>
+          <label>加载预置<select name="preset"></select></label>
+          <label>预置名称<input name="presetName" spellcheck="false"></label>
+          <div class="template-buttons">
+            <button type="button" data-rename-save>保存预置</button><button type="button" data-rename-remove>移除预置</button><button type="button" data-rename-reset>重置</button>
+          </div>
+        </details>
+      </fieldset>
+      <ul class="rename-preview" aria-label="名称预览"></ul>
+      <p class="operation-feedback" role="status" hidden></p>
+      <div class="dialog-actions"><button type="button" class="operation-cancel" data-rename-close>关闭</button><button type="submit" class="operation-confirm">应用重命名</button></div>
+    </form>
+  </dialog>
+  <dialog id="archive-settings" aria-labelledby="archive-settings-title">
+    <form>
+      <h2 id="archive-settings-title">归档设置</h2>
+      <label>格式<select name="format"><option value="zip">ZIP</option><option value="7z">7Z</option></select></label>
+      <label>存储目录<input name="directory" spellcheck="false" placeholder="留空使用当前目录"></label>
+      <label hidden>默认加密密码<select name="passwordName"></select></label>
+      <button type="button" data-archive-password-unlock hidden>解锁系统凭据库</button>
+      <label>分卷大小（MiB）<input name="volumeMiB" type="number" min="0" max="4096" placeholder="留空不分卷"></label>
+      <div class="browse-checks">
+        <label><input name="stripExtension" type="checkbox"> 压缩单文件时省略原扩展名</label>
+        <label><input name="ignoreTemporary" type="checkbox"> 忽略临时文件</label>
+        <label><input name="ignoreHidden" type="checkbox"> 忽略隐藏项</label>
+        <label><input name="omitRoot" type="checkbox"> 压缩单个文件夹时省略根目录</label>
+        <label><input name="createDirectly" type="checkbox"> 按默认设置直接创建</label>
+        <label><input name="recoverCreatedSources" type="checkbox"> 创建成功后将原件移至恢复区</label>
+        <label><input name="recoverExtractedSource" type="checkbox"> 完整解压成功后将原压缩包移至恢复区</label>
+        <label hidden><input name="trySavedPasswords" type="checkbox"> 打开和解压时自动尝试已保存密码</label>
+      </div>
+      <p class="operation-feedback" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="operation-cancel" type="button">关闭</button>
+        <button class="operation-confirm" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="file-archive" aria-labelledby="file-archive-title">
+    <form>
+      <h2 id="file-archive-title"></h2>
+      <p class="archive-source"></p>
+      <div class="archive-items" hidden></div>
+      <label>输出名称<input name="destination" required spellcheck="false"></label>
+      <label data-archive-directory>存储目录<input name="outputDirectory" spellcheck="false" placeholder="留空使用当前目录"></label>
+      <label>归档密码<input name="archivePassword" type="password" autocomplete="off" placeholder="可留空"></label>
+      <div class="archive-passwords" hidden>
+        <label>已保存密码<select name="archivePasswordPreset"><option value="">手动输入</option></select></label>
+        <button type="button" data-archive-password-unlock hidden>解锁系统凭据库</button>
+        <details>
+          <summary>管理已保存密码</summary>
+          <label>密码名称<input name="archivePasswordName" autocomplete="off" maxlength="128" spellcheck="false"></label>
+          <div class="template-buttons">
+            <button type="button" data-archive-password-save>保存输入的密码</button>
+            <button type="button" data-archive-password-remove>删除所选密码</button>
+          </div>
+        </details>
+      </div>
+      <button type="button" data-archive-reload hidden>用密码重读目录</button>
+      <label hidden><input name="recoverExtractedSource" type="checkbox"> 完整解压成功后将原压缩包移至恢复区</label>
+      <label>分卷大小（MiB）<input name="volumeMiB" type="number" min="0" max="4096" placeholder="留空不分卷，分卷会存入独立目录"></label>
+      <div class="browse-checks archive-options" hidden>
+        <label><input name="ignoreHidden" type="checkbox"> 忽略隐藏项</label>
+        <label><input name="ignoreTemporary" type="checkbox" checked> 忽略临时文件</label>
+        <label><input name="omitRoot" type="checkbox"> 只归档所选文件夹的内容</label>
+        <label><input name="recoverCreatedSources" type="checkbox"> 创建成功后将原件移至恢复区</label>
+      </div>
+      <p class="operation-feedback" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="operation-cancel" type="button" data-archive-external hidden>用系统应用打开</button>
+        <button class="operation-cancel" type="button" data-archive-close>关闭</button>
+        <button class="operation-confirm" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="folder-diff" aria-labelledby="folder-diff-title">
+    <form>
+      <h2 id="folder-diff-title">比较文件夹</h2>
+      <p class="diff-source"></p>
+      <details class="sync-presets">
+        <summary>同步预置</summary>
+        <label>加载预置<select name="syncPreset"></select></label>
+        <label>预置名称<input name="syncPresetName" spellcheck="false"></label>
+        <label>固定源目录<input name="syncLeft" spellcheck="false"></label>
+        <label>固定对照目录<input name="syncRight" spellcheck="false"></label>
+        <label>默认策略<select name="syncDirection"><option value="">逐项选择</option><option value="left">从源目录复制</option><option value="right">从对照目录复制</option><option value="both">双向补齐并选较新项</option></select></label>
+        <div class="template-buttons"><button type="button" data-sync-save>保存预置</button><button type="button" data-sync-remove>移除预置</button></div>
+      </details>
+      <label>对照窗格<select name="target"></select></label>
+      <label>包含<input name="include" placeholder="如 *.md,*.txt"></label>
+      <label>排除<input name="exclude" placeholder="如 .git,node_modules"></label>
+      <div class="browse-checks"><label><input type="checkbox" name="hidden"> 包含隐藏项</label></div>
+      <p class="operation-feedback" role="status" hidden></p>
+      <ul class="diff-items"></ul>
+      <div class="sync-options" hidden>
+        <label>匹配策略<select name="direction"><option value="">逐项选择</option><option value="left">从源窗格复制</option><option value="right">从对照窗格复制</option><option value="both">双向补齐并选较新项</option></select></label>
+        <div class="browse-checks"><label><input type="checkbox" name="confirmChanges"> 已检查列表，同意应用所选操作</label></div>
+      </div>
+      <div class="dialog-actions">
+        <button class="operation-cancel" type="button" data-diff-close>关闭</button>
+        <button class="operation-cancel" type="button" data-diff-execute hidden>应用同步</button>
+        <button class="operation-confirm" type="submit">比较</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,261 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"xfolder/internal/browser"
+	"xfolder/internal/fileops"
+)
+
+type ArchiveCreateOptions struct {
+	fileops.ZIPOptions
+	Directory             string `json:"directory"`
+	RecoverCreatedSources bool   `json:"recoverCreatedSources"`
+}
+
+type ArchiveResult struct {
+	fileops.Result
+	Recovered      int    `json:"recovered"`
+	RecoveryError  string `json:"recoveryError,omitempty"`
+	RecoveryNotice string `json:"recoveryNotice,omitempty"`
+}
+
+func (b *Browser) ArchivePreferences() (browser.ArchivePreferences, error) {
+	return b.workspace.ArchivePreferences()
+}
+
+func (b *Browser) SaveArchivePreferences(prefs browser.ArchivePreferences) error {
+	if prefs.PasswordName != "" {
+		name, err := normalizeArchivePasswordName(prefs.PasswordName)
+		if err != nil {
+			return err
+		}
+		catalog, err := b.ArchivePasswordCatalog()
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(catalog.Names, name) {
+			current, err := b.workspace.ArchivePreferences()
+			if err != nil {
+				return err
+			}
+			if (!catalog.Locked && catalog.Available) || current.PasswordName != name {
+				return errArchivePasswordMissing
+			}
+		}
+		prefs.PasswordName = name
+	}
+	return b.workspace.SaveArchivePreferences(prefs)
+}
+
+func (b *Browser) archiveSource(pane int, revision uint64, row int) (fileops.LocalItem, error) {
+	path, info, err := b.workspace.SelectedPath(pane, revision, row)
+	return fileops.LocalItem{Path: path, Info: info}, err
+}
+
+func (b *Browser) ListArchive(pane int, revision uint64, row int, password, preset string) ([]fileops.ArchiveItem, error) {
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	source, err := b.archiveSource(pane, revision, row)
+	if err != nil {
+		return nil, err
+	}
+	var items []fileops.ArchiveItem
+	err = b.withArchivePassword(ctx, password, preset, func(candidate string) (bool, error) {
+		items, err = fileops.ListProtectedArchive(ctx, source, candidate)
+		return true, err
+	})
+	return items, err
+}
+
+func (b *Browser) PreviewArchive(pane int, revision uint64, row int) ([]fileops.ArchiveItem, error) {
+	if pane < 0 || pane >= len(b.archivePreviews) {
+		return nil, errors.New("invalid archive preview pane")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	job := &searchJob{cancel: cancel}
+	b.mu.Lock()
+	if previous := b.archivePreviews[pane]; previous != nil {
+		previous.cancel()
+	}
+	b.archivePreviews[pane] = job
+	b.mu.Unlock()
+	defer func() {
+		cancel()
+		b.mu.Lock()
+		if b.archivePreviews[pane] == job {
+			b.archivePreviews[pane] = nil
+		}
+		b.mu.Unlock()
+	}()
+	source, err := b.archiveSource(pane, revision, row)
+	if err != nil {
+		return nil, err
+	}
+	return fileops.ListArchive(ctx, source)
+}
+
+func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string, items []string, password, preset string, recoverSource bool) (ArchiveResult, error) {
+	var result ArchiveResult
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return result, err
+	}
+	defer finish()
+	source, err := b.archiveSource(pane, revision, row)
+	if err != nil {
+		return result, err
+	}
+	var extracted fileops.ArchiveExtraction
+	err = b.withArchivePassword(ctx, password, preset, func(candidate string) (bool, error) {
+		extracted, err = fileops.ExtractProtectedArchive(ctx, source, name, items, candidate)
+		return extracted.StagePath == "", err
+	})
+	result.Result = extracted.Result
+	if err != nil || !recoverSource || len(items) != 0 {
+		return result, err
+	}
+	split, checkErr := archiveHasVolumeSiblings(source.Path)
+	if checkErr != nil {
+		result.RecoveryError = checkErr.Error()
+	} else if extracted.Split || split {
+		result.RecoveryNotice = "已保留分卷归档"
+	} else {
+		b.recoverArchiveSources(ctx, pane, revision, []int{row}, &result)
+	}
+	return result, nil
+}
+
+func (b *Browser) CreateArchive(pane int, revision uint64, rows []int, name string, options ArchiveCreateOptions, preset string) (ArchiveResult, error) {
+	var result ArchiveResult
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return result, err
+	}
+	defer finish()
+	directory, err := b.workspace.PanePath(pane, revision)
+	if err != nil {
+		return result, err
+	}
+	sources := make([]fileops.LocalItem, 0, len(rows))
+	seen := make(map[int]bool, len(rows))
+	for _, row := range rows {
+		if seen[row] {
+			return result, fileops.ErrSourceChanged
+		}
+		seen[row] = true
+		source, err := b.archiveSource(pane, revision, row)
+		if err != nil {
+			return result, err
+		}
+		sources = append(sources, source)
+	}
+	if options.Directory != "" {
+		directory, err = archiveDestination(options.Directory, sources)
+		if err != nil {
+			return result, err
+		}
+	}
+	extension := strings.ToLower(filepath.Ext(name))
+	if extension != ".zip" && extension != ".7z" {
+		return result, errors.New("archive name must end in .zip or .7z")
+	}
+	options.Password, err = resolveArchivePassword(options.Password, preset)
+	if err != nil {
+		return result, err
+	}
+	create := fileops.CreateZIP
+	if extension == ".7z" || options.Password != "" || options.VolumeMiB > 0 {
+		create = fileops.CreateSevenZip
+	}
+	result.Result, err = create(ctx, directory, name, sources, options.ZIPOptions)
+	if err != nil || !options.RecoverCreatedSources {
+		return result, err
+	}
+	b.recoverArchiveSources(ctx, pane, revision, rows, &result)
+	return result, nil
+}
+
+func (b *Browser) recoverArchiveSources(ctx context.Context, pane int, revision uint64, rows []int, result *ArchiveResult) {
+	retained := b.workspace.Operate(ctx, browser.Operation{
+		Action: fileops.Remove, Pane: pane, SourceRevision: revision, Rows: rows,
+	})
+	result.Recovered, result.RecoveryError = retained.Completed, retained.Error
+	if result.RecoveryError != "" && len(retained.Recoveries) != 0 {
+		result.RecoveryError += " (" + strings.Join(retained.Recoveries, ", ") + ")"
+	}
+}
+
+func archiveHasVolumeSiblings(source string) (bool, error) {
+	name := strings.ToLower(filepath.Base(source))
+	ext := filepath.Ext(name)
+	if ext == ".001" {
+		return true, nil
+	}
+	if ext != ".zip" && ext != ".rar" {
+		return false, nil
+	}
+	stem := strings.TrimSuffix(name, ext)
+	if ext == ".rar" {
+		if part, ok := strings.CutPrefix(filepath.Ext(stem), ".part"); ok && part != "" {
+			if _, err := strconv.ParseUint(part, 10, 64); err == nil {
+				return true, nil
+			}
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(source))
+	if err != nil {
+		return false, err
+	}
+	prefix := stem + "." + ext[1:2]
+	for _, entry := range entries {
+		if suffix, ok := strings.CutPrefix(strings.ToLower(entry.Name()), prefix); ok &&
+			len(suffix) == 2 && suffix[0] >= '0' && suffix[0] <= '9' && suffix[1] >= '0' && suffix[1] <= '9' {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func archiveDestination(directory string, sources []fileops.LocalItem) (string, error) {
+	if !filepath.IsAbs(directory) {
+		return "", errors.New("archive destination must be an absolute directory")
+	}
+	directory, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("archive destination must be a directory")
+	}
+	// Staging inside a selected folder would make the archive include its own output.
+	for current := directory; ; current = filepath.Dir(current) {
+		for _, source := range sources {
+			if source.Info.IsDir() && os.SameFile(source.Info, info) {
+				return "", errors.New("archive destination cannot be inside a selected folder")
+			}
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return directory, nil
+		}
+		info, err = os.Stat(parent)
+		if err != nil {
+			return "", err
+		}
+	}
+}

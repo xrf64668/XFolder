@@ -3,6 +3,7 @@ MAC_SIGN_IDENTITY ?= -
 MAC_SIGN_FLAGS ?= --timestamp=none
 BUILD := $(CURDIR)/.build
 BIN := $(BUILD)/bin
+MAC_APP_ICON := $(BUILD)/XFolder.icns
 
 export GOCACHE := $(BUILD)/cache
 export GOMODCACHE := $(BUILD)/modules
@@ -20,11 +21,21 @@ check: | $(GOTMPDIR)
 desktop: | $(GOTMPDIR)
 	$(GO) build -tags "$(strip desktop production $(DESKTOP_TAGS))" -o "$(BIN)/xfolder-desktop" ./cmd/desktop
 
-mac-app: | $(GOTMPDIR)
+$(MAC_APP_ICON): cmd/desktop/ui/app-icon.png | $(GOTMPDIR)
+	mkdir -p "$(BUILD)/XFolder.iconset"
+	set -e; for size in 16 32 128 256 512; do \
+		double=$$((size * 2)); \
+		/usr/bin/sips -z "$$size" "$$size" "$<" --out "$(BUILD)/XFolder.iconset/icon_$${size}x$${size}.png" >/dev/null; \
+		/usr/bin/sips -z "$$double" "$$double" "$<" --out "$(BUILD)/XFolder.iconset/icon_$${size}x$${size}@2x.png" >/dev/null; \
+	done
+	/usr/bin/iconutil -c icns "$(BUILD)/XFolder.iconset" -o "$@"
+
+mac-app: $(MAC_APP_ICON) | $(GOTMPDIR)
 	mkdir -p "$(BIN)/XFolder.app/Contents/MacOS" "$(BIN)/XFolder.app/Contents/Resources"
 	cp cmd/desktop/Info.plist "$(BIN)/XFolder.app/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $$(cat cmd/desktop/VERSION)" "$(BIN)/XFolder.app/Contents/Info.plist"
 	cp README.md "$(BIN)/XFolder.app/Contents/Resources/README.md"
+	cp "$(MAC_APP_ICON)" "$(BIN)/XFolder.app/Contents/Resources/XFolder.icns"
 	min_version="$$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' cmd/desktop/Info.plist)" && \
 	CGO_CFLAGS="$${CGO_CFLAGS:--O2 -g} -mmacosx-version-min=$$min_version" \
 	CGO_LDFLAGS="$${CGO_LDFLAGS:--O2 -g} -mmacosx-version-min=$$min_version" \

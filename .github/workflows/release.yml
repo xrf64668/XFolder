@@ -115,6 +115,8 @@ jobs:
           app=.build/bin/XFolder.app
           codesign --verify --deep --strict "$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION"
+          icon=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIconFile' "$app/Contents/Info.plist")
+          test -s "$app/Contents/Resources/$icon"
           mkdir -p .build/release/disk .build/release/assets
           ditto "$app" .build/release/disk/XFolder.app
           ln -s /Applications .build/release/disk/Applications

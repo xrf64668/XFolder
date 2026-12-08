@@ -8,9 +8,9 @@
 
 桌面端从「更多命令 → 检查更新」打开当前版本、最新正式版本和更新说明。Mac 上也可以从系统菜单「帮助 → 检查更新」打开。发现新版本后，可下载当前系统及架构的安装包。
 
-## 发布新版
+## 构建与发布
 
-更新 `cmd/desktop/VERSION` 和 [CHANGELOG.md](CHANGELOG.md) 中对应的 `## vX.Y.Z` 节，再推送到 `main`。版本文件变更或推送匹配版本的 `vX.Y.Z` 标签时，GitHub Actions 编译并上传全部安装包和校验文件。也可在 Actions 中从 `main` 手动运行同一工作流。[发布工作流](https://github.com/xrf64668/XFolder/actions/workflows/release.yml)
+每次优化完成后提交代码并推送到 `main`，GitHub Actions 会重新构建各平台安装包，可在对应运行的 Artifacts 中下载。发布新版本时，更新 `cmd/desktop/VERSION` 和 [CHANGELOG.md](CHANGELOG.md) 中对应的 `## vX.Y.Z` 节，再推送到 `main`。版本文件变更、推送匹配版本的 `vX.Y.Z` 标签，或在手动运行时勾选 `publish`，都会将构建结果和校验文件发布到 GitHub Releases。[构建与发布工作流](https://github.com/xrf64668/XFolder/actions/workflows/release.yml)
 
 macOS 的 `CFBundleVersion` 在 `cmd/desktop/Info.plist` 维护。公开分发时，可在 GitHub Actions 配置 `MAC_CERTIFICATE_BASE64`、`MAC_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_APP_PASSWORD` 和 `APPLE_TEAM_ID`，使 DMG 使用 Developer ID 签名并公证。账号和证书尚未配置时，工作流生成临时签名的试用映像。
 

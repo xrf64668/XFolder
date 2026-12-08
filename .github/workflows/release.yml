@@ -3,28 +3,33 @@ name: Build and release XFolder
 on:
   push:
     branches: [main]
-    paths: [cmd/desktop/VERSION]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish this version to GitHub Releases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: xfolder-publish
-  cancel-in-progress: false
 
 jobs:
   version:
     runs-on: ubuntu-24.04
     outputs:
       number: ${{ steps.read.outputs.number }}
+      publish: ${{ steps.read.outputs.publish }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - id: read
         shell: bash
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
         run: |
           version=$(cat cmd/desktop/VERSION)
           if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
@@ -37,7 +42,18 @@ jobs:
             test "$GITHUB_REF" = refs/heads/main
           fi
           grep -Fx "## v$version" CHANGELOG.md
-          echo "number=$version" >> "$GITHUB_OUTPUT"
+          publish=false
+          if [[ "$GITHUB_REF_TYPE" == tag || "$MANUAL_PUBLISH" == true ]]; then
+            publish=true
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$PUSH_BEFORE" == 0000000000000000000000000000000000000000 ]]; then
+              publish=true
+            else
+              changed=$(git diff --name-only "$PUSH_BEFORE" "$GITHUB_SHA" -- cmd/desktop/VERSION)
+              if [[ -n "$changed" ]]; then publish=true; fi
+            fi
+          fi
+          printf 'number=%s\npublish=%s\n' "$version" "$publish" >> "$GITHUB_OUTPUT"
 
   macos:
     name: macOS ${{ matrix.arch }}
@@ -217,7 +233,11 @@ jobs:
 
   publish:
     needs: [version, macos, windows, linux]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-24.04
+    concurrency:
+      group: xfolder-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

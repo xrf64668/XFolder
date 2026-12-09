@@ -37,6 +37,7 @@ type Browser struct {
 	secondary        bool
 	floatingShelf    bool
 	cancel           context.CancelFunc
+	restartUpdate    func() error
 	syncPlan         *folderSyncJob
 	remote           remote.FileSession
 	remoteText       *remote.TextEdit
@@ -315,7 +316,7 @@ func (b *Browser) Perform(request browser.Operation) (browser.OperationResult, e
 
 func (b *Browser) beginOperation() (context.Context, func(), error) {
 	b.mu.Lock()
-	if b.cancel != nil {
+	if b.cancel != nil || b.restartUpdate != nil {
 		b.mu.Unlock()
 		return nil, nil, fmt.Errorf("a file operation is already running")
 	}
@@ -396,7 +397,7 @@ func run(args []string) error {
 		}
 	}
 	mica := micaAvailable()
-	return wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title: title, Width: width, Height: height, MinWidth: minWidth, MinHeight: minHeight,
 		AlwaysOnTop:      floatingShelf,
 		BackgroundColour: options.NewRGB(243, 244, 246),
@@ -423,4 +424,11 @@ func run(args []string) error {
 			activeDesktop.Store(nil)
 		},
 	})
+	app.mu.Lock()
+	restart := app.restartUpdate
+	app.mu.Unlock()
+	if restart != nil {
+		return errors.Join(err, restart())
+	}
+	return err
 }

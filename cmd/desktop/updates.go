@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed VERSION
@@ -20,13 +23,31 @@ var versionFile string
 
 const releasePage = "https://github.com/xrf64668/XFolder/releases"
 const latestReleaseEndpoint = "https://api.github.com/repos/xrf64668/XFolder/releases/latest"
+const maxUpdateBytes = 256 << 20
+
+var releaseHTTPClient = &http.Client{
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || req.URL.Scheme != "https" {
+			return errors.New("不接受此更新下载地址。")
+		}
+		switch req.URL.Host {
+		case "api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
+			return nil
+		default:
+			return errors.New("不接受非 GitHub 的更新地址。")
+		}
+	},
+}
 
 type releaseUpdate struct {
-	LatestVersion   string `json:"latestVersion"`
-	UpdateAvailable bool   `json:"updateAvailable"`
-	Notes           string `json:"notes"`
-	ReleaseURL      string `json:"releaseURL"`
-	DownloadURL     string `json:"downloadURL"`
+	LatestVersion    string `json:"latestVersion"`
+	UpdateAvailable  bool   `json:"updateAvailable"`
+	Notes            string `json:"notes"`
+	ReleaseURL       string `json:"releaseURL"`
+	DownloadURL      string `json:"downloadURL"`
+	InstallAvailable bool   `json:"installAvailable"`
+	digest           string
+	size             int64
 }
 
 func (b *Browser) ApplicationVersion() string { return strings.TrimSpace(versionFile) }
@@ -34,7 +55,40 @@ func (b *Browser) ApplicationVersion() string { return strings.TrimSpace(version
 func (b *Browser) CheckForUpdates() (releaseUpdate, error) {
 	ctx, cancel := context.WithTimeout(b.ctx, 8*time.Second)
 	defer cancel()
-	return checkRelease(ctx, latestReleaseEndpoint, b.ApplicationVersion(), runtime.GOOS, runtime.GOARCH)
+	update, err := checkRelease(ctx, latestReleaseEndpoint, b.ApplicationVersion(), runtime.GOOS, runtime.GOARCH)
+	update.InstallAvailable = !b.secondary && runtime.GOOS == "darwin" && update.digest != ""
+	return update, err
+}
+
+func (b *Browser) InstallUpdate(version string) error {
+	if runtime.GOOS != "darwin" || b.secondary {
+		return errors.New("请在 macOS 的主窗口中安装更新。")
+	}
+	update, err := b.CheckForUpdates()
+	if err != nil {
+		return err
+	}
+	if !update.InstallAvailable || update.LatestVersion != version {
+		return errors.New("可安装版本已变化，请重新检查更新。")
+	}
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return errors.New("请等当前文件操作完成后再安装更新。")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	restart, err := installDesktopUpdate(ctx, b.ApplicationVersion(), update)
+	if err == nil {
+		b.mu.Lock()
+		b.restartUpdate = restart
+		b.mu.Unlock()
+	}
+	cancel()
+	finish()
+	if err != nil {
+		return err
+	}
+	wailsruntime.Quit(b.ctx)
+	return nil
 }
 
 func checkRelease(ctx context.Context, endpoint, current, system, arch string) (releaseUpdate, error) {
@@ -46,7 +100,7 @@ func checkRelease(ctx context.Context, endpoint, current, system, arch string) (
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "XFolder/"+current)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	res, err := http.DefaultClient.Do(req)
+	res, err := releaseHTTPClient.Do(req)
 	if err != nil {
 		return result, errors.New("无法连接 GitHub，请检查网络后重试。")
 	}
@@ -67,8 +121,10 @@ func checkRelease(ctx context.Context, endpoint, current, system, arch string) (
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
-			Name  string `json:"name"`
-			State string `json:"state"`
+			Name   string `json:"name"`
+			State  string `json:"state"`
+			Digest string `json:"digest"`
+			Size   int64  `json:"size"`
 		} `json:"assets"`
 	}
 	const maxResponseBytes = 1 << 20
@@ -94,6 +150,10 @@ func checkRelease(ctx context.Context, endpoint, current, system, arch string) (
 		for _, asset := range release.Assets {
 			if name != "" && asset.Name == name && asset.State == "uploaded" {
 				result.DownloadURL = releasePage + "/download/" + release.Tag + "/" + name
+				digest, tagged := strings.CutPrefix(asset.Digest, "sha256:")
+				if _, err := hex.DecodeString(digest); tagged && len(digest) == 64 && err == nil && asset.Size > 0 && asset.Size <= maxUpdateBytes {
+					result.digest, result.size = strings.ToLower(digest), asset.Size
+				}
 				break
 			}
 		}

@@ -7,8 +7,11 @@ function bindReleaseUpdates(dialog) {
   const notes = dialog.querySelector("[data-update-notes]");
   const release = dialog.querySelector("[data-update-release]");
   const download = dialog.querySelector("[data-update-download]");
+  const install = dialog.querySelector("[data-update-install]");
   const check = dialog.querySelector("[data-update-check]");
+  const close = dialog.querySelector("[data-update-close]");
   let generation = 0;
+  let installVersion = "";
 
   function link(button, url) {
     button.hidden = !url;
@@ -18,6 +21,8 @@ function bindReleaseUpdates(dialog) {
   async function load() {
     const request = ++generation;
     const active = () => request === generation && dialog.open;
+    installVersion = "";
+    install.hidden = true;
     check.disabled = true;
     status.classList.remove("error");
     status.textContent = "正在检查 GitHub Releases…";
@@ -43,6 +48,10 @@ function bindReleaseUpdates(dialog) {
       }
       link(release, update.releaseURL);
       link(download, update.downloadURL);
+      if (update.installAvailable) {
+        installVersion = update.latestVersion;
+        install.hidden = false;
+      }
     } catch (error) {
       if (!active()) return;
       status.textContent = String(error?.message ?? error);
@@ -52,8 +61,22 @@ function bindReleaseUpdates(dialog) {
     }
   }
 
+  install.addEventListener("click", async () => {
+    if (!installVersion || install.disabled) return;
+    check.disabled = close.disabled = release.disabled = download.disabled = install.disabled = true;
+    status.classList.remove("error");
+    status.textContent = "正在下载并验证更新，完成后将自动重启…";
+    try {
+      await window.go.main.Browser.InstallUpdate(installVersion);
+    } catch (error) {
+      status.textContent = String(error?.message ?? error);
+      status.classList.add("error");
+      check.disabled = close.disabled = release.disabled = download.disabled = install.disabled = false;
+    }
+  });
   check.addEventListener("click", load);
-  dialog.querySelector("[data-update-close]").addEventListener("click", () => dialog.close());
+  close.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (close.disabled) event.preventDefault(); });
   return () => {
     if (document.querySelector("dialog[open]")) return;
     dialog.showModal();

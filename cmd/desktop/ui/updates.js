@@ -65,13 +65,14 @@ function bindReleaseUpdates(dialog) {
     if (!installVersion || install.disabled) return;
     check.disabled = close.disabled = release.disabled = download.disabled = install.disabled = true;
     status.classList.remove("error");
-    status.textContent = "正在下载并验证更新，完成后将自动重启…";
+    status.textContent = "正在下载并验证更新。网络中断时会自动重试，完成后将重启。";
     try {
       await window.go.main.Browser.InstallUpdate(installVersion);
     } catch (error) {
       status.textContent = String(error?.message ?? error);
       status.classList.add("error");
       check.disabled = close.disabled = release.disabled = download.disabled = install.disabled = false;
+      if (!download.hidden) download.focus();
     }
   });
   check.addEventListener("click", load);

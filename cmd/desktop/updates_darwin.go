@@ -10,13 +10,9 @@ import "C"
 
 import (
 	"context"
-	"crypto/sha256"
 	"debug/macho"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +75,7 @@ func installDesktopUpdate(ctx context.Context, current string, update releaseUpd
 		}
 	}()
 	image := filepath.Join(staging, "update.dmg")
-	if err := downloadMacUpdate(ctx, update, image); err != nil {
+	if err := downloadReleaseAsset(ctx, releaseDownloadClient, update, image); err != nil {
 		return nil, err
 	}
 	candidate := filepath.Join(staging, "XFolder.app")
@@ -117,38 +113,6 @@ func installDesktopUpdate(ctx context.Context, current string, update releaseUpd
 		}
 		return err
 	}, nil
-}
-
-func downloadMacUpdate(ctx context.Context, update releaseUpdate, path string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, update.DownloadURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "XFolder updater")
-	res, err := releaseHTTPClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("下载更新失败：%w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("下载更新失败（HTTP %d）。", res.StatusCode)
-	}
-	if update.size <= 0 || update.size > maxUpdateBytes || res.ContentLength >= 0 && res.ContentLength != update.size {
-		return errors.New("更新包大小与发布记录不符。")
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(res.Body, update.size+1))
-	if err = errors.Join(err, file.Close()); err != nil {
-		return err
-	}
-	if n != update.size || hex.EncodeToString(sum.Sum(nil)) != update.digest {
-		return errors.New("更新包校验失败，未替换应用。")
-	}
-	return nil
 }
 
 func stageMacUpdate(ctx context.Context, image, candidate string) (err error) {

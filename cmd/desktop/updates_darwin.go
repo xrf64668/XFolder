@@ -1,8 +1,9 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit
+#cgo LDFLAGS: -framework AppKit -framework CFNetwork
 #include <stdlib.h>
+char *xfolderCopyUpdateProxy(const char *origin);
 int xfolderOtherUpdateInstance(const char *bundle);
 void xfolderShowUpdateError(const char *message);
 */
@@ -13,6 +14,8 @@ import (
 	"debug/macho"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +29,25 @@ import (
 
 const macBundleID = "local.xfolder.app"
 const macUpdateExecutable = "Contents/MacOS/XFolder"
+
+func releaseProxy(req *http.Request) (*url.URL, error) {
+	key := "HTTP_PROXY"
+	if req.URL.Scheme == "https" {
+		key = "HTTPS_PROXY"
+	}
+	if os.Getenv(key) != "" || os.Getenv(strings.ToLower(key)) != "" {
+		return http.ProxyFromEnvironment(req)
+	}
+	// Static system proxies and bypass rules are resolved by origin, without the signed asset query.
+	origin := C.CString(req.URL.Scheme + "://" + req.URL.Host)
+	defer C.free(unsafe.Pointer(origin))
+	proxy := C.xfolderCopyUpdateProxy(origin)
+	if proxy == nil {
+		return nil, nil
+	}
+	defer C.free(unsafe.Pointer(proxy))
+	return url.Parse(C.GoString(proxy))
+}
 
 func installDesktopUpdate(ctx context.Context, current string, update releaseUpdate) (func() error, error) {
 	executable, err := os.Executable()

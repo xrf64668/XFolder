@@ -26,6 +26,7 @@ const latestReleaseEndpoint = "https://api.github.com/repos/xrf64668/XFolder/rel
 const maxUpdateBytes = 256 << 20
 
 var releaseHTTPClient = &http.Client{
+	Transport: newReleaseTransport(),
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || req.URL.Scheme != "https" {
 			return errors.New("不接受此更新下载地址。")
@@ -37,6 +38,12 @@ var releaseHTTPClient = &http.Client{
 			return errors.New("不接受非 GitHub 的更新地址。")
 		}
 	},
+}
+
+func newReleaseTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = releaseProxy
+	return transport
 }
 
 type releaseUpdate struct {

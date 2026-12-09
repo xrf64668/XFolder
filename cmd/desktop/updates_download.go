@@ -15,7 +15,7 @@ import (
 
 var releaseDownloadClient = func() *http.Client {
 	client := *releaseHTTPClient
-	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport := newReleaseTransport()
 	transport.TLSHandshakeTimeout = 25 * time.Second
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	client.Transport = transport

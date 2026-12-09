@@ -17,6 +17,12 @@ if (navigator.userAgent.includes("Macintosh")) {
 }
 
 const template = document.querySelector("#pane-template");
+document.querySelector(".topbar").addEventListener("dblclick", async event => {
+  if (document.documentElement.dataset.platform !== "darwin" || event.button !== 0 ||
+    event.target.closest("button, a, input, select, textarea")) return;
+  if (await window.runtime.WindowIsFullscreen()) window.runtime.WindowUnfullscreen();
+  else window.runtime.WindowFullscreen();
+});
 const workspace = document.querySelector("#workspace");
 const paneGrid = document.querySelector("#pane-grid");
 const layoutChooser = document.querySelector("#workspace-layout");
@@ -728,6 +734,10 @@ function createPane(index) {
   displayButton.addEventListener("click", () => openFolderDisplay(index, snapshot, display));
   return {
     activate, reveal, editAddress: address.edit, configureAddress: address.configure, navigate, status, setSnapshot, focusListing, openSearch: search.open,
+    setHomeLocation(name, path) {
+      controls.home.textContent = name || "主目录";
+      controls.home.title = path || "前往主目录";
+    },
     present(label) {
       element.hidden = label === undefined;
       if (element.hidden) {
@@ -1946,7 +1956,9 @@ function restoreSidebar(value) {
 }
 
 function installPlatform(info) {
+  homeDirectory = info.home;
   localMenuLocations = info.locations.filter(location => !location.volume);
+  panes.forEach(pane => pane.setHomeLocation(info.homeName, homeDirectory));
   systemTrashAvailable = Boolean(info.trash);
   const trashButton = document.querySelector("[data-open-system-trash]");
   trashButton.hidden = !systemTrashAvailable;
@@ -2032,7 +2044,6 @@ async function loadPlatformInfo() {
     const info = await window.go.main.Browser.DesktopInfo();
     installPlatform(info);
     await refreshFinderGroups();
-    homeDirectory = info.home;
     if (addressLoaded) applyAddressPreferences();
   } catch (error) {
     panes[activePane].status(String(error?.message ?? error), true);

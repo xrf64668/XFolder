@@ -103,7 +103,7 @@ function macApplicationMenu(register, showKeys = false) {
   const layouts = [...layoutChooser.options].map(({ value, textContent }) => item(`layout:${value}`, textContent,
     () => changeWorkspace(() => api.SetLayout(value)), { checked: value === layoutChooser.value, disabled: notReady }));
   const userLocations = localMenuLocations.map(location => browse(`location:${location.path}`, location.name, "go", location.path, {
-    icon: { 主目录: "house", 桌面: "display", 文稿: "doc", 下载: "arrow.down.circle" }[location.name],
+    icon: location.path === homeDirectory ? "house" : { 桌面: "display", 文稿: "doc", 下载: "arrow.down.circle" }[location.name],
   }));
   const commandGroup = (label, prefix) => submenu(label, commands.filter(source => source.id.startsWith(prefix))
     .map(source => command(source.id)));

@@ -22,7 +22,6 @@ func micaAvailable() bool { return false }
 
 func personalLocations(home string) []desktopLocation {
 	return []desktopLocation{
-		{Name: "主目录", Path: home},
 		{Name: "桌面", Path: filepath.Join(home, "Desktop")},
 		{Name: "文稿", Path: filepath.Join(home, "Documents")},
 		{Name: "下载", Path: filepath.Join(home, "Downloads")},

@@ -22,8 +22,8 @@ func availableBytes(path string) (uint64, error) {
 
 func micaAvailable() bool { return windows.RtlGetVersion().BuildNumber >= 22621 }
 
-func personalLocations(home string) []desktopLocation {
-	paths := []desktopLocation{{Name: "主目录", Path: home}}
+func personalLocations(_ string) []desktopLocation {
+	var paths []desktopLocation
 	for _, folder := range []struct {
 		name string
 		id   *windows.KNOWNFOLDERID

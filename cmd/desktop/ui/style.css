@@ -326,6 +326,7 @@ button:disabled .transfer-arrow { color: inherit; }
 }
 .pane-tools { display: flex; align-items: center; flex: none; gap: .125rem; }
 .pane-tools button { color: var(--secondary); font-size: .75rem; }
+.pane-tools [data-action="home"] { max-inline-size: 8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pane-tools button[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
 
 .tab-bar { grid-row: 2; display: flex; align-items: center; gap: .35rem; min-width: 0; padding: 0 .875rem .55rem; }

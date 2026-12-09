@@ -97,7 +97,7 @@ func installDesktopUpdate(ctx context.Context, current string, update releaseUpd
 		}
 	}()
 	image := filepath.Join(staging, "update.dmg")
-	if err := downloadReleaseAsset(ctx, releaseDownloadClient, update, image); err != nil {
+	if err := downloadReleaseAsset(ctx, releaseDownloadClient, macSystemDownloadClient, update, image); err != nil {
 		return nil, err
 	}
 	candidate := filepath.Join(staging, "XFolder.app")

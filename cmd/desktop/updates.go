@@ -22,7 +22,8 @@ import (
 var versionFile string
 
 const releasePage = "https://github.com/xrf64668/XFolder/releases"
-const latestReleaseEndpoint = "https://api.github.com/repos/xrf64668/XFolder/releases/latest"
+const releaseAPI = "https://api.github.com/repos/xrf64668/XFolder/releases"
+const latestReleaseEndpoint = releaseAPI + "/latest"
 const maxUpdateBytes = 256 << 20
 
 var releaseHTTPClient = &http.Client{
@@ -53,6 +54,7 @@ type releaseUpdate struct {
 	ReleaseURL       string `json:"releaseURL"`
 	DownloadURL      string `json:"downloadURL"`
 	InstallAvailable bool   `json:"installAvailable"`
+	assetAPIURL      string
 	digest           string
 	size             int64
 }
@@ -128,6 +130,7 @@ func checkRelease(ctx context.Context, endpoint, current, system, arch string) (
 		Draft      bool   `json:"draft"`
 		Prerelease bool   `json:"prerelease"`
 		Assets     []struct {
+			ID     int64  `json:"id"`
 			Name   string `json:"name"`
 			State  string `json:"state"`
 			Digest string `json:"digest"`
@@ -157,6 +160,9 @@ func checkRelease(ctx context.Context, endpoint, current, system, arch string) (
 		for _, asset := range release.Assets {
 			if name != "" && asset.Name == name && asset.State == "uploaded" {
 				result.DownloadURL = releasePage + "/download/" + release.Tag + "/" + name
+				if asset.ID > 0 {
+					result.assetAPIURL = fmt.Sprintf("%s/assets/%d", releaseAPI, asset.ID)
+				}
 				digest, tagged := strings.CutPrefix(asset.Digest, "sha256:")
 				if _, err := hex.DecodeString(digest); tagged && len(digest) == 64 && err == nil && asset.Size > 0 && asset.Size <= maxUpdateBytes {
 					result.digest, result.size = strings.ToLower(digest), asset.Size

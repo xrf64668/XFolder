@@ -9,7 +9,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -21,11 +23,25 @@ var releaseDownloadClient = func() *http.Client {
 	transport.Protocols.SetHTTP1(true)
 	transport.TLSHandshakeTimeout = 25 * time.Second
 	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
+		if retryReleaseStatus(res.StatusCode) {
+			return releaseProxyStatus(res.StatusCode)
+		}
+		return nil
+	}
 	client.Transport = transport
 	return &client
 }()
 
-func downloadReleaseAsset(ctx context.Context, client *http.Client, update releaseUpdate, path string) (err error) {
+type releaseProxyStatus int
+
+func (status releaseProxyStatus) Error() string { return fmt.Sprintf("update proxy HTTP %d", status) }
+
+func retryReleaseStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 && status <= 599
+}
+
+func downloadReleaseAsset(ctx context.Context, client, fallback *http.Client, update releaseUpdate, path string) (err error) {
 	if update.size <= 0 || update.size > maxUpdateBytes {
 		return errors.New("更新包大小与发布记录不符。")
 	}
@@ -43,9 +59,14 @@ func downloadReleaseAsset(ctx context.Context, client *http.Client, update relea
 	}()
 	const attempts = 3
 	for attempt := 1; ; attempt++ {
-		// Start each request at the release URL so GitHub issues a new asset redirect.
+		// Start at an official release endpoint on each attempt to obtain a fresh asset redirect.
+		assetAPI := update.assetAPIURL != "" && attempt%2 == 1
+		attemptClient := client
+		if attempt > 1 && fallback != nil {
+			attemptClient = fallback
+		}
 		attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		retry, transferErr := downloadReleaseAttempt(attemptCtx, client, update, file)
+		retry, transferErr := downloadReleaseAttempt(attemptCtx, attemptClient, update, file, assetAPI)
 		cancel()
 		if ctx.Err() != nil {
 			return updateDownloadInterrupted(ctx.Err())
@@ -66,22 +87,33 @@ func downloadReleaseAsset(ctx context.Context, client *http.Client, update relea
 	}
 }
 
-func downloadReleaseAttempt(ctx context.Context, client *http.Client, update releaseUpdate, file *os.File) (bool, error) {
+func downloadReleaseAttempt(ctx context.Context, client *http.Client, update releaseUpdate, file *os.File, assetAPI bool) (bool, error) {
 	offset, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
 		return false, errors.New("无法读取部分下载的更新包。")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, update.DownloadURL, nil)
+	downloadURL := update.DownloadURL
+	if assetAPI {
+		downloadURL = update.assetAPIURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return false, errors.New("更新包下载地址无效。")
 	}
 	req.Header.Set("User-Agent", "XFolder updater")
 	req.Header.Set("Accept-Encoding", "identity")
+	if assetAPI {
+		req.Header.Set("Accept", "application/octet-stream")
+	}
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		var proxyStatus releaseProxyStatus
+		if errors.As(err, &proxyStatus) {
+			return true, errors.New("系统代理暂时无法连接更新服务。可点击「下载安装包」通过浏览器下载。")
+		}
 		var networkError net.Error
 		if errors.As(err, &networkError) && networkError.Timeout() {
 			return true, updateDownloadInterrupted(context.DeadlineExceeded)
@@ -93,6 +125,9 @@ func downloadReleaseAttempt(ctx context.Context, client *http.Client, update rel
 	defer res.Body.Close()
 	switch res.StatusCode {
 	case http.StatusOK:
+		if assetAPI && strings.Contains(res.Header.Get("Content-Type"), "json") {
+			return true, errors.New("GitHub 更新接口暂时未返回安装包。")
+		}
 		if offset > 0 {
 			// A response without range support replaces the partial download.
 			_, seekErr := file.Seek(0, io.SeekStart)
@@ -107,8 +142,8 @@ func downloadReleaseAttempt(ctx context.Context, client *http.Client, update rel
 			return false, errors.New("更新包的续传范围与发布记录不符。")
 		}
 	default:
-		retry := res.StatusCode == http.StatusRequestTimeout || res.StatusCode == http.StatusTooManyRequests ||
-			res.StatusCode >= 500 && res.StatusCode <= 599
+		retry := retryReleaseStatus(res.StatusCode) || assetAPI &&
+			(res.StatusCode == http.StatusForbidden || res.StatusCode == http.StatusNotFound)
 		return retry, fmt.Errorf("更新下载服务返回 HTTP %d。可点击「下载安装包」通过浏览器下载。", res.StatusCode)
 	}
 	remaining := update.size - offset

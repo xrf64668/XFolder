@@ -109,8 +109,10 @@
       </nav>
       <button class="location" type="button" id="refresh-locations">刷新位置</button>
     </aside>
-    <div class="pane-grid" id="pane-grid" data-layout="auto"></div>
-    <aside id="workspace-inspector" class="file-inspector" aria-label="共享文件预览" hidden></aside>
+    <div class="workspace-content">
+      <div class="pane-grid" id="pane-grid" data-layout="auto"></div>
+      <aside id="workspace-inspector" class="file-inspector" aria-label="共享文件预览" hidden></aside>
+    </div>
     <aside class="sidebar" id="right-sidebar" aria-label="右侧栏" hidden>
       <nav class="sidebar-mirror" data-mirror="local" aria-label="本地位置"></nav>
       <nav class="sidebar-mirror" data-mirror="volumes" aria-label="磁盘和网络位置"></nav>
@@ -304,7 +306,7 @@
       </nav>
       <section data-settings="appearance">
       <label>配色<select name="theme"><option value="">跟随系统</option><option value="light">Alabaster</option><option value="dark">Obsidian</option></select></label>
-      <label>预览位置<select name="preview"><option value="off">关闭</option><option value="shared">窗口底部共享</option><option value="pane">各窗格独立</option></select></label>
+      <label>预览位置<select name="preview"><option value="off">关闭</option><option value="shared">窗口底部共享</option><option value="shared-right">窗口右侧共享</option><option value="pane">各窗格底部</option></select></label>
       <label>侧栏位置<select name="sidebarSide"><option value="left">左侧</option><option value="right">右侧</option><option value="both">两侧</option></select></label>
       <label>图标尺寸<select name="iconSize"><option value="small">小</option><option value="medium">中</option><option value="large">大</option></select></label>
       <fieldset>

@@ -1,5 +1,58 @@
 #import <Cocoa/Cocoa.h>
+#import <QuickLookThumbnailing/QuickLookThumbnailing.h>
 #import <QuickLookUI/QuickLookUI.h>
+#include <string.h>
+
+@interface XFolderThumbnailResult : NSObject {
+    dispatch_semaphore_t _ready;
+}
+@property (nonatomic, readonly) dispatch_semaphore_t ready;
+@property (nonatomic, retain) NSData *png;
+@end
+
+@implementation XFolderThumbnailResult
+- (instancetype)init {
+    self = [super init];
+    if (self) _ready = dispatch_semaphore_create(0);
+    return self;
+}
+- (dispatch_semaphore_t)ready { return _ready; }
+- (void)dealloc {
+    dispatch_release(_ready);
+    [_png release];
+    [super dealloc];
+}
+@end
+
+char *xfolderPreviewThumbnail(const char *path) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        if (!url) return NULL;
+        QLThumbnailGenerator *generator = QLThumbnailGenerator.sharedGenerator;
+        QLThumbnailGenerationRequest *request = [[[QLThumbnailGenerationRequest alloc]
+            initWithFileAtURL:url size:CGSizeMake(1024, 768) scale:1
+            representationTypes:QLThumbnailGenerationRequestRepresentationTypeThumbnail] autorelease];
+        XFolderThumbnailResult *result = [[[XFolderThumbnailResult alloc] init] autorelease];
+        [generator generateBestRepresentationForRequest:request
+            completionHandler:^(QLThumbnailRepresentation *representation, NSError *error) {
+                @autoreleasepool {
+                    CGImageRef image = representation.CGImage;
+                    if (image) {
+                        NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc] initWithCGImage:image] autorelease];
+                        result.png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                    }
+                    dispatch_semaphore_signal(result.ready);
+                }
+            }];
+        if (dispatch_semaphore_wait(result.ready, dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC))) {
+            [generator cancelRequest:request];
+            return NULL;
+        }
+        if (result.png.length == 0 || result.png.length > 4 * 1024 * 1024) return NULL;
+        NSString *base64 = [result.png base64EncodedStringWithOptions:0];
+        return strdup([@"data:image/png;base64," stringByAppendingString:base64].UTF8String);
+    }
+}
 
 @interface XFolderPreviewItem : NSObject <QLPreviewItem>
 @property (nonatomic, retain) NSURL *previewItemURL;

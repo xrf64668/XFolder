@@ -172,7 +172,7 @@ function macApplicationMenu(register, showKeys = false) {
       item("sidebar", sidebar.hidden ? "显示侧栏" : "隐藏侧栏", () => sidebarToggle.click(), { disabled: sidebarToggle.disabled, icon: "sidebar.left" }),
       item("address-visible", addressVisible ? "隐藏地址栏" : "显示地址栏", () => visibilityButton.click(), { icon: "rectangle.topthird.inset.filled" }),
       item("address-settings", "地址栏设置…", () => preferencesButton.click(), { icon: "gearshape" }),
-      submenu("预览位置", [["off", "关闭"], ["shared", "窗口底部"], ["pane", "各窗格独立"]].map(([value, title]) =>
+      submenu("预览位置", [["off", "关闭"], ["shared", "窗口底部"], ["shared-right", "窗口右侧"], ["pane", "各窗格底部"]].map(([value, title]) =>
         item(`preview:${value}`, title, () => setBrowse({ preview: value }), { checked: value === "off" ? inspectOff : browsePreferences.preview === value })), "sidebar.right"),
       item("status", browsePreferences.hideStatus ? "显示状态栏" : "隐藏状态栏", () => setBrowse({ hideStatus: !browsePreferences.hideStatus })),
       item("browse-settings", "浏览设置…", browseSettingsOpen, { icon: "gearshape" }),

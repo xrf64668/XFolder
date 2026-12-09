@@ -6,18 +6,13 @@ function createDesktopView(element, index, navigate, reveal, onError, changeView
   const parent = element.querySelector(".column-parent");
   const children = element.querySelector(".column-children");
   const gallery = element.querySelector(".gallery-preview");
+  const galleryPreview = createFilePreview(gallery, true);
   let sequence = 0;
   let currentMode = "list";
 
   const bridge = () => window.go.main.Browser;
 
   selector.addEventListener("change", () => changeView(selector.value));
-
-  function text(tag, value) {
-    const line = document.createElement(tag);
-    line.textContent = value;
-    return line;
-  }
 
   function setColumn(container, title, items, action) {
     const label = text("p", title);
@@ -47,7 +42,7 @@ function createDesktopView(element, index, navigate, reveal, onError, changeView
     const ticket = ++sequence;
     listing.dataset.view = next;
     parent.hidden = children.hidden = next !== "columns";
-    gallery.hidden = next !== "gallery";
+    galleryPreview.update(next === "gallery", index, view, row);
     if (next === "columns") {
       if (previous !== "columns") setColumn(parent, "上级目录", [], () => {});
       setColumn(children, "子目录", [], () => {});
@@ -71,42 +66,6 @@ function createDesktopView(element, index, navigate, reveal, onError, changeView
           }).catch(error => { if (ticket === sequence) onError(error); });
         });
       }).catch(error => { if (ticket === sequence) onError(error); });
-    }
-    if (next === "gallery") {
-      const entry = view.entries[row];
-      if (!entry) {
-        gallery.replaceChildren(text("p", "选择项目以预览"));
-        return;
-      }
-      const artwork = document.createElement("div");
-      const icon = document.createElement("span");
-      artwork.className = "gallery-artwork";
-      icon.className = `entry-icon ${fileKind(entry.name, entry.directory)}`;
-      icon.setAttribute("aria-hidden", "true");
-      artwork.append(icon);
-      const meta = document.createElement("div");
-      meta.className = "gallery-meta";
-      meta.append(text("strong", entry.name));
-      if (entry.hasInfo) {
-        const size = entry.directory ? "文件夹" : formatSize(entry.size);
-        meta.append(text("span", `${size} · ${dateFormat.format(new Date(entry.modified))}`));
-      }
-      if (document.documentElement.dataset.platform === "darwin") {
-        const button = text("button", "快速预览");
-        button.type = "button";
-        button.addEventListener("click", () => bridge().QuickLook(index, view.revision, row).catch(onError));
-        meta.append(button);
-      }
-      gallery.replaceChildren(artwork, meta);
-      if (!entry.directory) {
-        bridge().PreviewImage(index, view.revision, row).then(data => {
-          if (!data || ticket !== sequence) return;
-          const image = document.createElement("img");
-          image.src = data;
-          image.alt = entry.name;
-          image.addEventListener("load", () => { if (ticket === sequence) artwork.replaceChildren(image); });
-        }).catch(() => {});
-      }
     }
   }
 

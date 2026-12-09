@@ -1,6 +1,6 @@
 "use strict";
 
-function createFilePreview(container) {
+function createFilePreview(container, gallery = false) {
   let generation = 0;
   let last;
   function text(tag, content) {
@@ -8,8 +8,72 @@ function createFilePreview(container) {
     node.textContent = content;
     return node;
   }
+  function button(label, run) {
+    const control = text("button", label);
+    control.type = "button";
+    control.addEventListener("click", run);
+    return control;
+  }
+  function hexView(artwork, first, api, current) {
+    const controls = document.createElement("form");
+    controls.className = "hex-controls";
+    const bytes = document.createElement("pre");
+    bytes.tabIndex = 0;
+    bytes.setAttribute("aria-label", "十六进制与 ASCII");
+    const status = text("small", "");
+    status.setAttribute("role", "status");
+    const jump = document.createElement("input");
+    jump.setAttribute("aria-label", "十六进制偏移");
+    jump.autocomplete = "off";
+    jump.spellcheck = false;
+    jump.maxLength = 18;
+    jump.placeholder = "0x1000";
+    const go = text("button", "跳转");
+    go.type = "submit";
+    let previous, next, loading = false;
+    const back = button("上一页", () => load(previous));
+    const forward = button("下一页", () => load(next));
+    controls.append(back, forward, jump, go);
+    controls.addEventListener("submit", event => {
+      event.preventDefault();
+      const value = jump.value.trim().replace(/^0x/i, "");
+      if (!/^[0-9a-f]+$/i.test(value)) {
+        status.textContent = "请输入十六进制偏移，例如 0x1000。";
+        return;
+      }
+      load("0x" + value);
+    });
+    function show(page) {
+      previous = page.previous;
+      next = page.next;
+      back.disabled = !previous;
+      forward.disabled = !next;
+      jump.value = page.offset;
+      bytes.textContent = page.content;
+      bytes.scrollTop = 0;
+      status.textContent = page.end ? `${page.offset}–${page.end}` : "空文件";
+    }
+    async function load(offset) {
+      if (!offset || loading || !current()) return;
+      loading = true;
+      status.textContent = "正在读取…";
+      try {
+        const page = await api(offset);
+        if (current()) show(page);
+      } catch (error) {
+        if (current()) status.textContent = String(error?.message ?? error);
+      } finally {
+        loading = false;
+      }
+    }
+    artwork.classList.add("hex-preview");
+    artwork.replaceChildren(controls, status, bytes);
+    show(first);
+  }
   return {
     update(show, pane, snapshot, row) {
+      const entry = snapshot?.entries[row];
+      show = show && (gallery || Boolean(entry));
       const key = show ? `${pane}:${snapshot?.revision}:${row}` : "";
       if (key === last) return;
       last = key;
@@ -17,13 +81,13 @@ function createFilePreview(container) {
       container.hidden = !show;
       container.replaceChildren();
       if (!show) return;
-      const entry = snapshot?.entries[row];
       if (!entry) {
         container.append(text("p", "选择项目以预览"));
         return;
       }
       const artwork = document.createElement("div");
       artwork.className = "inspector-content";
+      artwork.setAttribute("aria-label", "预览内容");
       const meta = document.createElement("div");
       meta.className = "inspector-meta";
       const name = text("strong", entry.name);
@@ -38,31 +102,49 @@ function createFilePreview(container) {
         artwork.append(text("p", entry.symlink ? "符号链接" : "文件夹"));
         return;
       }
+      const api = window.go.main.Browser;
+      const current = () => ticket === generation;
+      const preview = (offset = "") => api.PreviewFile(pane, snapshot.revision, row, offset);
+      if (document.documentElement.dataset.platform === "darwin") {
+        meta.append(button("完整预览", () => api.QuickLook(pane, snapshot.revision, row)
+          .catch(error => { if (current()) artwork.append(text("p", String(error?.message ?? error))); })));
+      }
       artwork.append(text("p", "正在加载…"));
-      (async () => {
+      async function load(offset = "") {
         try {
-          const api = window.go.main.Browser;
-          const image = await api.PreviewImage(pane, snapshot.revision, row);
-          if (ticket !== generation) return;
-          if (image) {
+          const data = await preview(offset);
+          if (!current()) return;
+          if (data.kind === "image" || data.kind === "native") {
             const img = document.createElement("img");
-            img.src = image;
             img.alt = entry.name;
+            img.addEventListener("error", () => { if (current()) load("0"); }, { once: true });
+            img.src = data.content;
             artwork.replaceChildren(img);
-            return;
-          }
-          const preview = await api.PreviewText(pane, snapshot.revision, row);
-          if (ticket !== generation) return;
-          if (preview.supported) {
-            artwork.replaceChildren(text("pre", preview.text || "空文件"));
-            if (preview.truncated) artwork.append(text("small", "仅显示文件开头"));
+          } else if (data.kind === "audio" || data.kind === "video") {
+            const media = document.createElement(data.kind);
+            media.controls = true;
+            media.preload = "metadata";
+            media.setAttribute("aria-label", entry.name);
+            media.addEventListener("error", () => { if (current()) load("0"); }, { once: true });
+            media.src = data.content;
+            artwork.replaceChildren(media);
+          } else if (data.kind === "text") {
+            artwork.replaceChildren(text("pre", data.content || "空文件"));
+            if (data.truncated) artwork.append(text("small", "仅显示文件开头"));
+          } else if (data.kind === "hex") {
+            hexView(artwork, data, preview, current);
           } else {
-            artwork.replaceChildren(text("p", "此文件类型暂无内联预览"));
+            artwork.replaceChildren(text("p", "无法读取此项目的内容"));
           }
         } catch (error) {
-          if (ticket === generation) artwork.replaceChildren(text("p", String(error?.message ?? error)));
+          if (current()) artwork.replaceChildren(text("p", String(error?.message ?? error)));
         }
-      })();
+      }
+      if (isArchiveEntry(entry)) {
+        renderArchiveMembers(artwork, pane, snapshot, row, current, { limit: 80, fallback: () => load("0") });
+      } else {
+        load();
+      }
     },
   };
 }

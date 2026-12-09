@@ -6,7 +6,7 @@ function isArchiveEntry(entry) {
   return entry?.hasInfo && !entry.directory && !entry.symlink && archiveSuffix.test(entry.name);
 }
 
-async function renderArchiveMembers(container, pane, snapshot, index, current) {
+async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback } = {}) {
   const { name } = snapshot.entries[index];
   const status = document.createElement("p");
   status.setAttribute("role", "status");
@@ -17,7 +17,7 @@ async function renderArchiveMembers(container, pane, snapshot, index, current) {
     if (!current()) return;
     const list = document.createElement("ul");
     list.setAttribute("aria-label", `${name} 内容`);
-    for (const entry of items ?? []) {
+    for (const entry of (items ?? []).slice(0, limit)) {
       const row = document.createElement("li");
       row.textContent = entry.directory ? `${entry.name}/` : entry.name;
       if (!entry.directory) {
@@ -27,11 +27,24 @@ async function renderArchiveMembers(container, pane, snapshot, index, current) {
       }
       list.append(row);
     }
-    if (list.children.length) container.replaceChildren(list);
-    else status.textContent = "归档为空";
+    if (list.children.length) {
+      container.replaceChildren(list);
+      if (items.length > limit) {
+        const remaining = document.createElement("small");
+        remaining.textContent = `显示前 ${limit} 项，共 ${items.length} 项`;
+        container.append(remaining);
+      }
+    } else {
+      status.textContent = "归档为空";
+    }
   } catch (error) {
     if (!current()) return;
-    status.textContent = String(error?.message ?? error);
+    if (fallback) {
+      await fallback();
+      if (!current()) return;
+    } else {
+      status.textContent = String(error?.message ?? error);
+    }
   }
   const browse = document.createElement("button");
   browse.type = "button";

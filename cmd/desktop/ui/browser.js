@@ -134,7 +134,8 @@ function paneNavigationBusy() {
 function updateCommands() {
   const source = panes[activePane]?.getState();
   if (!source) return;
-  sharedPreview.update(browsePreferences.preview === "shared", activePane, source.snapshot, source.previewRow);
+  const shared = browsePreferences.preview === "shared" || browsePreferences.preview === "shared-right";
+  sharedPreview.update(shared && source.showInspector, activePane, source.snapshot, source.previewRow);
   const targets = transferTargets(activePane);
   const busy = layoutBusy || paneNavigationBusy();
   layoutChooser.disabled = busy || !source.snapshot;
@@ -295,8 +296,14 @@ function createPane(index) {
     return marked.has(selected) ? selected : marked.values().next().value ?? -1;
   }
 
+  function showInspector() {
+    const view = display?.view ?? snapshot?.viewMode;
+    return !element.hidden && (search.active() || (view !== "gallery" &&
+      (view !== "columns" || !isArchiveEntry(snapshot?.entries[previewRow()]))));
+  }
+
   function updateBrowseContent() {
-    preview.update(!element.hidden && browsePreferences.preview === "pane", index, snapshot, previewRow());
+    preview.update(browsePreferences.preview === "pane" && showInspector(), index, snapshot, previewRow());
     if (!snapshot || element.hidden) return;
     const ticket = ++sizeGeneration;
     const api = window.go.main.Browser;
@@ -335,6 +342,7 @@ function createPane(index) {
 
   function updateFileView() {
     fileView.update(snapshot && display ? { ...snapshot, viewMode: display.view } : snapshot, selected, search.active());
+    preview.update(browsePreferences.preview === "pane" && showInspector(), index, snapshot, previewRow());
   }
 
   function observeNativeIcons() {
@@ -763,7 +771,8 @@ function createPane(index) {
       const row = ensureRow(selected >= 0 ? selected : entryOrder[0]);
       if (row) selectRow(row, mode);
     },
-    getState: () => ({ snapshot, selected, previewRow: previewRow(), rows: entryOrder.filter(index => marked.has(index)), busy, searching: search.active() }),
+    getState: () => ({ snapshot, selected, previewRow: previewRow(), showInspector: showInspector(),
+      rows: entryOrder.filter(index => marked.has(index)), busy, searching: search.active() }),
   };
 }
 
@@ -1497,6 +1506,7 @@ document.querySelector("#compare-folders").addEventListener("click", () => compa
 function applyBrowsePreferences() {
   applyTheme();
   workspace.dataset.sidebarSide = browsePreferences.sidebarSide;
+  workspace.dataset.preview = browsePreferences.preview;
   workspace.classList.toggle("mirror-sidebar", Boolean(browsePreferences.sidebarMirror));
   workspace.classList.toggle("mono-sidebar", Boolean(browsePreferences.sidebarMonochrome));
   workspace.classList.toggle("auto-hide-unmount", Boolean(browsePreferences.autoHideUnmount));

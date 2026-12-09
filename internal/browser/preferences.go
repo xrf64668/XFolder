@@ -66,9 +66,12 @@ type BrowsePreferences struct {
 
 func (s diskState) browsePreferences() BrowsePreferences {
 	if s.Browse == nil {
-		return BrowsePreferences{HiddenScope: "tab", Preview: "off", StartupLayout: Automatic, StartupView: "list", IconSize: "medium", SidebarSide: "left", StartupWorkspace: "last"}
+		return BrowsePreferences{HiddenScope: "tab", Preview: "pane", StartupLayout: Automatic, StartupView: "list", IconSize: "medium", SidebarSide: "left", StartupWorkspace: "last"}
 	}
 	prefs := *s.Browse
+	if prefs.Preview == "" {
+		prefs.Preview = "pane"
+	}
 	if prefs.HiddenScope == "" {
 		prefs.HiddenScope = "tab"
 	}
@@ -89,7 +92,9 @@ func (w *Workspace) SaveBrowsePreferences(prefs BrowsePreferences) error {
 	default:
 		return fmt.Errorf("unknown hidden-item scope")
 	}
-	if prefs.Preview != "off" && prefs.Preview != "shared" && prefs.Preview != "pane" {
+	switch prefs.Preview {
+	case "off", "shared", "shared-right", "pane":
+	default:
 		return fmt.Errorf("invalid preview mode")
 	}
 	if prefs.StartupLayout.paneCount() == 0 || !validViewMode(prefs.StartupView) || prefs.StartupView == "" {

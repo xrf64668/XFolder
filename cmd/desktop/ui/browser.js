@@ -17,11 +17,10 @@ if (navigator.userAgent.includes("Macintosh")) {
 }
 
 const template = document.querySelector("#pane-template");
-document.querySelector(".topbar").addEventListener("dblclick", async event => {
+document.querySelector(".topbar").addEventListener("dblclick", event => {
   if (document.documentElement.dataset.platform !== "darwin" || event.button !== 0 ||
     event.target.closest("button, a, input, select, textarea")) return;
-  if (await window.runtime.WindowIsFullscreen()) window.runtime.WindowUnfullscreen();
-  else window.runtime.WindowFullscreen();
+  window.go.main.Browser.ToggleMacWindowFill();
 });
 const workspace = document.querySelector("#workspace");
 const paneGrid = document.querySelector("#pane-grid");

@@ -1,6 +1,30 @@
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 
 extern void xfolderApplicationMenuCommand(char *command);
+
+void xfolderToggleWindowFill(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static char restoreFrameKey;
+        NSWindow *window = NSApp.keyWindow;
+        NSScreen *screen = window.screen;
+        if (!screen || !(window.styleMask & NSWindowStyleMaskResizable) ||
+            (window.styleMask & NSWindowStyleMaskFullScreen)) return;
+
+        NSRect frame = window.frame;
+        NSRect available = screen.visibleFrame;
+        if (NSEqualRects(NSIntegralRect(frame), NSIntegralRect(available))) {
+            NSValue *restoreFrame = objc_getAssociatedObject(window, &restoreFrameKey);
+            if (!restoreFrame) return;
+            NSRect restored = [window constrainFrameRect:restoreFrame.rectValue toScreen:screen];
+            objc_setAssociatedObject(window, &restoreFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [window setFrame:restored display:YES];
+        } else {
+            objc_setAssociatedObject(window, &restoreFrameKey, [NSValue valueWithRect:frame], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [window setFrame:available display:YES];
+        }
+    });
+}
 
 @interface XFolderApplicationMenu : NSObject <NSMenuDelegate, NSMenuItemValidation>
 @property(nonatomic, retain) NSArray<NSDictionary *> *pendingGroups;

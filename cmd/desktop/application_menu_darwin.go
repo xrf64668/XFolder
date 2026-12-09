@@ -3,6 +3,7 @@ package main
 /*
 #include <stdlib.h>
 void xfolderSetApplicationMenu(const char *json);
+void xfolderToggleWindowFill(void);
 */
 import "C"
 
@@ -11,6 +12,8 @@ import (
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+func (b *Browser) ToggleMacWindowFill() { C.xfolderToggleWindowFill() }
 
 func (b *Browser) SetMacApplicationMenu(json string) {
 	if b.floatingShelf || b.spotlightClient != nil {

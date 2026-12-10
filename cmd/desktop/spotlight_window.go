@@ -108,12 +108,12 @@ func (b *Browser) openSpotlightWindow(tag string) error {
 	command.Env = append(os.Environ(), "XFOLDER_SPOTLIGHT_TAG="+tag)
 	command.Stdin = bytes.NewReader(snapshot)
 	command.ExtraFiles = []*os.File{readReplies, writeRequests}
-	if err := command.Start(); err != nil {
+	started, err := b.startUtilityWindow("spotlight:"+tag, command)
+	if err != nil || !started {
 		parent.Close()
 		return err
 	}
 	go server.ServeConn(parent)
-	go func() { _ = command.Wait() }()
 	return nil
 }
 

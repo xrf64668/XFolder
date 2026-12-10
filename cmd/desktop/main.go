@@ -32,6 +32,8 @@ type Browser struct {
 	mu               sync.Mutex
 	settingsMu       sync.Mutex
 	panelJumpMu      sync.Mutex
+	utilityMu        sync.Mutex
+	utilityWindows   map[string]*os.File
 	globalBindings   []systemBinding
 	startupSelection string
 	secondary        bool
@@ -223,11 +225,11 @@ func (b *Browser) startWorkspaceWindow(mode string, clone bool, selection string
 	}
 	cmd := exec.Command(executable, args...)
 	cmd.Stdin = bytes.NewReader(state)
-	if err := cmd.Start(); err != nil {
+	if mode == "--shelf-window" {
+		_, err := b.startUtilityWindow("shelf", cmd)
 		return err
 	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	return startDesktopWindow(cmd)
 }
 
 func (b *Browser) Focus(pane int) string { return b.workspace.Focus(pane) }
@@ -414,6 +416,13 @@ func run(args []string) error {
 		titleBar = mac.TitleBarDefault()
 		title, width, height, minWidth, minHeight = "XFolder 暂存架", 545, 460, 390, 320
 	}
+	var utilityFocus *os.File
+	if spotlightWindow || floatingShelf {
+		utilityFocus = inheritedUtilityFocus(spotlightWindow)
+		if utilityFocus != nil {
+			defer utilityFocus.Close()
+		}
+	}
 	if runtime.GOOS == "linux" && strings.Contains(strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP")), "gnome") {
 		if _, configured := os.LookupEnv("GTK_CSD"); !configured {
 			_ = os.Setenv("GTK_CSD", "1")
@@ -430,6 +439,9 @@ func run(args []string) error {
 			app.ctx = ctx
 			activeDesktop.Store(app)
 			installNativeFileDrag()
+			if utilityFocus != nil {
+				go listenUtilityFocus(ctx, utilityFocus)
+			}
 			if secondary {
 				return
 			}

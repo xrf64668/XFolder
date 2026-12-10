@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -28,6 +29,7 @@ type desktopFilePreview struct {
 	End       string `json:"end,omitempty"`
 	Previous  string `json:"previous,omitempty"`
 	Next      string `json:"next,omitempty"`
+	Pages     int    `json:"pages,omitempty"`
 }
 
 // An empty offset selects the best available preview. An explicit offset requests a hex page.
@@ -39,10 +41,35 @@ func (b *Browser) PreviewFile(pane int, revision uint64, row int, offset string)
 	if !info.Mode().IsRegular() {
 		return desktopFilePreview{}, nil
 	}
-	return previewFileAt(path, info, offset)
+	return previewFileAt(path, info, offset, false)
 }
 
-func previewFileAt(path string, info os.FileInfo, offset string) (desktopFilePreview, error) {
+func (b *Browser) PreviewFullFile(pane int, revision uint64, row, page int) (desktopFilePreview, error) {
+	path, info, err := b.workspace.SelectedPath(pane, revision, row)
+	if err != nil || !info.Mode().IsRegular() {
+		return desktopFilePreview{}, err
+	}
+	if page < 0 || page > 1<<31-1 {
+		return desktopFilePreview{}, errors.New("页码超出范围")
+	}
+	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+		file, err := openRegular(path, info)
+		if err != nil {
+			return desktopFilePreview{}, err
+		}
+		defer file.Close()
+		image, pages := nativePreviewPDFPage(path, page)
+		if pages > 0 && page >= pages {
+			return desktopFilePreview{}, errors.New("页码超出范围")
+		}
+		if image != "" {
+			return desktopFilePreview{Kind: "native", Content: image, Pages: pages}, verifyPreviewSource(path, info)
+		}
+	}
+	return previewFileAt(path, info, "", true)
+}
+
+func previewFileAt(path string, info os.FileInfo, offset string, full bool) (desktopFilePreview, error) {
 	file, err := openRegular(path, info)
 	if err != nil {
 		return desktopFilePreview{}, err
@@ -75,17 +102,30 @@ func previewFileAt(path string, info os.FileInfo, offset string) (desktopFilePre
 			return desktopFilePreview{Kind: "text", Content: preview.Text, Truncated: preview.Truncated}, nil
 		}
 	}
-	if image := nativePreviewThumbnail(path); image != "" {
-		current, err := os.Lstat(path)
-		if err != nil {
-			return desktopFilePreview{}, err
+	thumbnailSize := 1024
+	if full {
+		thumbnailSize = 2304
+	}
+	if image := nativePreviewThumbnail(path, thumbnailSize); image != "" {
+		return desktopFilePreview{Kind: "native", Content: image}, verifyPreviewSource(path, info)
+	}
+	if strings.EqualFold(filepath.Ext(path), ".xmind") {
+		if image := mindMapThumbnail(file, info.Size()); image != "" {
+			return desktopFilePreview{Kind: "native", Content: image}, verifyPreviewSource(path, info)
 		}
-		if !os.SameFile(current, info) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
-			return desktopFilePreview{}, fileops.ErrSourceChanged
-		}
-		return desktopFilePreview{Kind: "native", Content: image}, nil
 	}
 	return hexPreviewAt(file, info.Size(), 0)
+}
+
+func verifyPreviewSource(path string, info os.FileInfo) error {
+	current, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(current, info) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+		return fileops.ErrSourceChanged
+	}
+	return nil
 }
 
 func isBinaryControl(r rune) bool {
@@ -93,6 +133,10 @@ func isBinaryControl(r rune) bool {
 }
 
 func inlineTextPreview(data []byte, mime string) textPreview {
+	return boundedInlineText(data, mime, textPreviewLimit)
+}
+
+func boundedInlineText(data []byte, mime string, limit int) textPreview {
 	var order binary.ByteOrder
 	switch mime {
 	case "text/plain; charset=utf-16be":
@@ -100,10 +144,13 @@ func inlineTextPreview(data []byte, mime string) textPreview {
 	case "text/plain; charset=utf-16le":
 		order = binary.LittleEndian
 	default:
-		return makeTextPreview(data)
+		return makeBoundedTextPreview(data, limit)
 	}
-	truncated := len(data) > textPreviewLimit
-	data = data[2:min(len(data), textPreviewLimit)]
+	truncated := len(data) > limit
+	if len(data) < 2 {
+		return textPreview{}
+	}
+	data = data[2:min(len(data), limit)]
 	if len(data)%2 != 0 {
 		return textPreview{}
 	}

@@ -287,6 +287,49 @@
     </div>
     <div class="pane-position-targets" role="group" aria-label="与指定窗格交换"></div>
   </div>
+  <dialog id="full-file-preview" aria-labelledby="full-preview-title" class="desktop-dialog">
+    <div class="dialog-frame">
+      <header class="dialog-heading">
+        <h2 id="full-preview-title" tabindex="-1" autofocus></h2>
+        <div class="full-preview-toolbar">
+          <div class="template-buttons" role="group" aria-label="预览缩放">
+            <button type="button" data-preview-zoom-out aria-label="缩小" title="缩小">−</button>
+            <output data-preview-scale aria-label="相对于适应窗口的缩放比例">100%</output>
+            <button type="button" data-preview-zoom-in aria-label="放大" title="放大">+</button>
+            <button type="button" data-preview-zoom-fit>适应窗口</button>
+          </div>
+          <div class="template-buttons">
+            <button type="button" data-preview-extract>提取文字</button>
+            <button type="button" data-preview-system hidden>系统快速查看</button>
+          </div>
+        </div>
+      </header>
+      <div class="full-preview-body">
+        <div class="full-preview-viewport" tabindex="0" aria-label="预览内容">
+          <div class="full-preview-stage"><div class="inspector-content"></div></div>
+        </div>
+        <section class="full-preview-text" aria-label="提取的文字" hidden>
+          <div class="full-preview-text-header">
+            <p data-preview-text-source></p>
+            <button type="button" data-preview-copy>复制文字</button>
+            <button type="button" data-preview-hide-text>收起</button>
+          </div>
+          <textarea data-preview-text readonly aria-label="提取的文字"></textarea>
+        </section>
+      </div>
+      <footer class="dialog-footer">
+        <p class="operation-feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <div class="template-buttons full-preview-pages" aria-label="PDF 页码" hidden>
+            <button type="button" data-preview-previous>上一页</button>
+            <output data-preview-page></output>
+            <button type="button" data-preview-next>下一页</button>
+          </div>
+          <button type="button" class="operation-cancel" data-preview-close>关闭</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
   <dialog id="release-updates" aria-labelledby="release-updates-title" class="desktop-dialog">
     <div class="dialog-frame">
       <header class="dialog-heading">

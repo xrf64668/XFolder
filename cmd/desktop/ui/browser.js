@@ -732,7 +732,7 @@ function createPane(index) {
     if (event.code === "Space" && document.documentElement.dataset.platform === "darwin") {
       event.preventDefault();
       if (!event.repeat) {
-        window.go.main.Browser.QuickLook(index, snapshot.revision, Number(row.dataset.index)).catch(onError);
+        previewSelectedItem(index, snapshot, Number(row.dataset.index)).catch(onError);
       }
       return;
     }
@@ -1800,6 +1800,7 @@ const panePositions = bindPanePositions(paneGrid, {
       ...(snapshot.startingPath ? [{ label: "取消固定起始位置", run: () => setStart(true) }] : []),
       { label: "在终端打开", disabled: Boolean(snapshot.missingPath), run: () => runTool("terminal", browsePreferences.terminalApplication) },
       ...(row ? [
+        { label: "完整预览…", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => openFullFilePreview({ pane: index, snapshot, row: rowIndex }) },
         { label: "在编辑器打开", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => runTool("editor", browsePreferences.editorApplication) },
         { label: document.documentElement.dataset.platform === "darwin" ? "在访达中显示" : "在系统文件管理器中显示", run: () => runTool("reveal") },
       ] : []),

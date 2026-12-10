@@ -6,7 +6,7 @@ function isArchiveEntry(entry) {
   return entry?.hasInfo && !entry.directory && !entry.symlink && archiveSuffix.test(entry.name);
 }
 
-async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback } = {}) {
+async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback, openMembers } = {}) {
   const { name } = snapshot.entries[index];
   const status = document.createElement("p");
   status.setAttribute("role", "status");
@@ -49,7 +49,7 @@ async function renderArchiveMembers(container, pane, snapshot, index, current, {
   const browse = document.createElement("button");
   browse.type = "button";
   browse.textContent = "浏览及解压…";
-  browse.addEventListener("click", () => openArchive(pane, snapshot, [index], true));
+  browse.addEventListener("click", openMembers ?? (() => openArchive(pane, snapshot, [index], true)));
   container.append(browse);
 }
 

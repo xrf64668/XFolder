@@ -129,7 +129,7 @@ function macApplicationMenu(register, showKeys = false) {
       item("extract", "解压归档…", () => openArchive(index, snapshot, rows, true),
         { disabled: fileActionsDisabled || !isArchiveEntry(entry), icon: "shippingbox" }),
       item("archive-settings", "归档设置…", () => document.querySelector("#archive-settings-open").click(), { icon: "gearshape" }),
-      item("quick-look", "快速查看", () => api.QuickLook(index, snapshot.revision, row),
+      item("quick-look", "快速查看", () => previewSelectedItem(index, snapshot, row),
         { disabled: fileActionsDisabled || !entry, key: "Meta+KeyY", icon: "eye" }),
       separator,
       command("trash", "移至系统废纸篓…", "trash", searching),

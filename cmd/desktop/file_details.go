@@ -124,14 +124,15 @@ func (b *Browser) PreviewText(pane int, revision uint64, row int) (textPreview, 
 }
 
 func makeTextPreview(data []byte) textPreview {
-	truncated := len(data) > textPreviewLimit
+	return makeBoundedTextPreview(data, textPreviewLimit)
+}
+
+func makeBoundedTextPreview(data []byte, limit int) textPreview {
+	truncated := len(data) > limit
 	if truncated {
-		for len(data) > textPreviewLimit-4 && !utf8.Valid(data) {
+		data = data[:limit]
+		for len(data) > limit-4 && !utf8.Valid(data) {
 			data = data[:len(data)-1]
-		}
-		if len(data) > textPreviewLimit {
-			_, width := utf8.DecodeLastRune(data)
-			data = data[:len(data)-width]
 		}
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {

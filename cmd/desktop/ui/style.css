@@ -783,15 +783,13 @@ button:disabled .transfer-arrow { color: inherit; }
 }
 .listing[data-view="list"] .entry-disclosure:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
 .entry-disclosure::before {
-  width: .375rem;
-  height: .375rem;
-  border: solid currentColor;
-  border-width: 1.5px 1.5px 0 0;
-  border-radius: 1px;
+  width: .5rem;
+  height: .5rem;
+  background: currentColor;
+  clip-path: polygon(32% 0, 82% 50%, 32% 100%, 18% 86%, 54% 50%, 18% 14%);
   content: "";
-  transform: translateX(-1.5px) rotate(45deg);
 }
-.entry-disclosure[aria-expanded="true"]::before { transform: translateY(-1.5px) rotate(135deg); }
+.entry-disclosure[aria-expanded="true"]::before { transform: rotate(90deg); }
 /* Center the folder silhouette including the tab above its body. */
 .listing[data-view="list"] .entry-icon.folder { transform: translateY(.09rem); }
 .listing[data-view="list"] .archive-inline:not([hidden]) {

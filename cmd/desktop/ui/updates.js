@@ -4,6 +4,8 @@ function bindReleaseUpdates(dialog) {
   const current = dialog.querySelector("[data-update-current]");
   const latest = dialog.querySelector("[data-update-latest]");
   const status = dialog.querySelector("[role=status]");
+  const progress = dialog.querySelector("progress");
+  const progressSize = dialog.querySelector(".update-download-size");
   const notes = dialog.querySelector("[data-update-notes]");
   const release = dialog.querySelector("[data-update-release]");
   const download = dialog.querySelector("[data-update-download]");
@@ -12,6 +14,27 @@ function bindReleaseUpdates(dialog) {
   const close = dialog.querySelector("[data-update-close]");
   let generation = 0;
   let installVersion = "";
+  let installing = false;
+
+  const phaseLabels = {
+    connecting: "正在连接下载服务…",
+    downloading: "正在下载安装包…",
+    retrying: "连接中断，正在重试…",
+    verifying: "正在校验安装包…",
+    preparing: "正在准备安装并核对应用签名…",
+    restarting: "正在重启 XFolder…",
+  };
+  window.runtime.EventsOn("xfolder:update-progress", ({ phase, received, total }) => {
+    if (!installing || !dialog.open) return;
+    const label = phaseLabels[phase];
+    if (label && status.textContent !== label) status.textContent = label;
+    if (phase !== "downloading" || total <= 0) return;
+    progress.max = total;
+    progress.value = received;
+    progress.parentElement.hidden = false;
+    const percent = Math.floor(100 * received / total);
+    progressSize.textContent = `${formatSize(received)} / ${formatSize(total)} · ${percent}%`;
+  });
 
   function link(button, url) {
     button.hidden = !url;
@@ -23,6 +46,7 @@ function bindReleaseUpdates(dialog) {
     const active = () => request === generation && dialog.open;
     installVersion = "";
     install.hidden = true;
+    progress.parentElement.hidden = true;
     check.disabled = true;
     status.classList.remove("error");
     status.textContent = "正在检查 GitHub Releases…";
@@ -63,12 +87,16 @@ function bindReleaseUpdates(dialog) {
 
   install.addEventListener("click", async () => {
     if (!installVersion || install.disabled) return;
+    installing = true;
+    progress.parentElement.hidden = true;
     check.disabled = close.disabled = release.disabled = download.disabled = install.disabled = true;
     status.classList.remove("error");
-    status.textContent = "正在下载并验证更新。网络中断时会自动重试，完成后将重启。";
+    status.textContent = "正在确认更新…";
     try {
       await window.go.main.Browser.InstallUpdate(installVersion);
     } catch (error) {
+      installing = false;
+      progress.parentElement.hidden = true;
       status.textContent = String(error?.message ?? error);
       status.classList.add("error");
       check.disabled = close.disabled = release.disabled = download.disabled = install.disabled = false;

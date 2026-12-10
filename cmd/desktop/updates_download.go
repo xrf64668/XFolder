@@ -41,7 +41,7 @@ func retryReleaseStatus(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 && status <= 599
 }
 
-func downloadReleaseAsset(ctx context.Context, client, fallback *http.Client, update releaseUpdate, path string) (err error) {
+func downloadReleaseAsset(ctx context.Context, client, fallback *http.Client, update releaseUpdate, path string, report func(releaseProgress)) (err error) {
 	if update.size <= 0 || update.size > maxUpdateBytes {
 		return errors.New("更新包大小与发布记录不符。")
 	}
@@ -57,6 +57,7 @@ func downloadReleaseAsset(ctx context.Context, client, fallback *http.Client, up
 			_ = os.Remove(path)
 		}
 	}()
+	report(releaseProgress{Phase: "connecting"})
 	const attempts = 3
 	for attempt := 1; ; attempt++ {
 		// Start at an official release endpoint on each attempt to obtain a fresh asset redirect.
@@ -66,17 +67,19 @@ func downloadReleaseAsset(ctx context.Context, client, fallback *http.Client, up
 			attemptClient = fallback
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		retry, transferErr := downloadReleaseAttempt(attemptCtx, attemptClient, update, file, assetAPI)
+		retry, transferErr := downloadReleaseAttempt(attemptCtx, attemptClient, update, file, assetAPI, report)
 		cancel()
 		if ctx.Err() != nil {
 			return updateDownloadInterrupted(ctx.Err())
 		}
 		if transferErr == nil {
+			report(releaseProgress{Phase: "verifying"})
 			return verifyReleaseDownload(file, update)
 		}
 		if !retry || attempt == attempts {
 			return transferErr
 		}
+		report(releaseProgress{Phase: "retrying"})
 		timer := time.NewTimer(time.Duration(attempt) * time.Second)
 		select {
 		case <-timer.C:
@@ -87,7 +90,7 @@ func downloadReleaseAsset(ctx context.Context, client, fallback *http.Client, up
 	}
 }
 
-func downloadReleaseAttempt(ctx context.Context, client *http.Client, update releaseUpdate, file *os.File, assetAPI bool) (bool, error) {
+func downloadReleaseAttempt(ctx context.Context, client *http.Client, update releaseUpdate, file *os.File, assetAPI bool, report func(releaseProgress)) (bool, error) {
 	offset, err := file.Seek(0, io.SeekEnd)
 	if err != nil {
 		return false, errors.New("无法读取部分下载的更新包。")
@@ -150,13 +153,18 @@ func downloadReleaseAttempt(ctx context.Context, client *http.Client, update rel
 	if res.ContentLength >= 0 && res.ContentLength != remaining {
 		return false, errors.New("更新包大小与发布记录不符。")
 	}
-	n, copyErr := io.Copy(file, io.LimitReader(res.Body, remaining+1))
+	progress := releaseProgressWriter{Writer: file, report: report, received: offset, total: update.size}
+	progress.emit()
+	n, copyErr := io.Copy(&progress, io.LimitReader(res.Body, remaining+1))
 	var diskError *os.PathError
 	if errors.As(copyErr, &diskError) {
 		return false, errors.New("无法保存更新包，请检查可用磁盘空间。")
 	}
 	if n > remaining {
 		return false, errors.New("更新包大小与发布记录不符。")
+	}
+	if n > 0 && progress.received != progress.lastReceived {
+		progress.emit()
 	}
 	if n == remaining {
 		return false, nil
@@ -165,6 +173,30 @@ func downloadReleaseAttempt(ctx context.Context, client *http.Client, update rel
 		return true, updateDownloadInterrupted(ctx.Err())
 	}
 	return true, errors.New("更新下载中断。可点击「下载安装包」通过浏览器下载。")
+}
+
+type releaseProgressWriter struct {
+	io.Writer
+	report       func(releaseProgress)
+	received     int64
+	total        int64
+	lastReceived int64
+	lastReport   time.Time
+}
+
+func (w *releaseProgressWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	w.received += int64(n)
+	if n > 0 && w.received < w.total && time.Since(w.lastReport) >= 250*time.Millisecond {
+		w.emit()
+	}
+	return n, err
+}
+
+func (w *releaseProgressWriter) emit() {
+	w.lastReport = time.Now()
+	w.lastReceived = w.received
+	w.report(releaseProgress{Phase: "downloading", Received: w.received, Total: w.total})
 }
 
 func verifyReleaseDownload(file *os.File, update releaseUpdate) error {

@@ -59,6 +59,12 @@ type releaseUpdate struct {
 	size             int64
 }
 
+type releaseProgress struct {
+	Phase    string `json:"phase"`
+	Received int64  `json:"received"`
+	Total    int64  `json:"total"`
+}
+
 func (b *Browser) ApplicationVersion() string { return strings.TrimSpace(versionFile) }
 
 func (b *Browser) CheckForUpdates() (releaseUpdate, error) {
@@ -85,7 +91,10 @@ func (b *Browser) InstallUpdate(version string) error {
 		return errors.New("请等当前文件操作完成后再安装更新。")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-	restart, err := installDesktopUpdate(ctx, b.ApplicationVersion(), update)
+	report := func(progress releaseProgress) {
+		wailsruntime.EventsEmit(b.ctx, "xfolder:update-progress", progress)
+	}
+	restart, err := installDesktopUpdate(ctx, b.ApplicationVersion(), update, report)
 	if err == nil {
 		b.mu.Lock()
 		b.restartUpdate = restart
@@ -96,6 +105,7 @@ func (b *Browser) InstallUpdate(version string) error {
 	if err != nil {
 		return err
 	}
+	report(releaseProgress{Phase: "restarting"})
 	wailsruntime.Quit(b.ctx)
 	return nil
 }

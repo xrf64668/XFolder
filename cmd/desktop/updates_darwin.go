@@ -49,7 +49,7 @@ func releaseProxy(req *http.Request) (*url.URL, error) {
 	return url.Parse(C.GoString(proxy))
 }
 
-func installDesktopUpdate(ctx context.Context, current string, update releaseUpdate) (func() error, error) {
+func installDesktopUpdate(ctx context.Context, current string, update releaseUpdate, report func(releaseProgress)) (func() error, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -97,9 +97,10 @@ func installDesktopUpdate(ctx context.Context, current string, update releaseUpd
 		}
 	}()
 	image := filepath.Join(staging, "update.dmg")
-	if err := downloadReleaseAsset(ctx, releaseDownloadClient, macSystemDownloadClient, update, image); err != nil {
+	if err := downloadReleaseAsset(ctx, releaseDownloadClient, macSystemDownloadClient, update, image, report); err != nil {
 		return nil, err
 	}
+	report(releaseProgress{Phase: "preparing"})
 	candidate := filepath.Join(staging, "XFolder.app")
 	if err := stageMacUpdate(ctx, image, candidate); err != nil {
 		return nil, err

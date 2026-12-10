@@ -525,94 +525,134 @@
   </dialog>
   <dialog id="servers" aria-labelledby="servers-title">
     <form>
-      <h2 id="servers-title">服务器连接</h2>
-      <button type="button" data-server-dock>停靠在本地窗格旁</button>
-      <div class="server-transfer-target" data-server-local-drop>
-        <p>本地窗格 <span class="server-local-target"></span></p>
-        <button type="button" data-server-drag-local draggable="true" hidden></button>
-      </div>
-      <details>
-        <summary>在系统中连接网络共享</summary>
-        <label>共享地址<input name="shareURL" placeholder="smb://server/share" spellcheck="false"></label>
-        <button type="button" data-server-system>交给系统文件管理器</button>
-        <button type="button" data-server-mount>连接为系统位置</button>
-      </details>
-      <details class="server-profile" open>
-        <summary>连接配置</summary>
-        <label>已保存服务器<select name="profile"></select></label>
-        <label>协议<select name="protocol"><option value="sftp">SFTP</option><option value="webdav">WebDAV HTTPS</option><option value="rclone">rclone（FTP、FTPS、网盘、对象存储）</option></select></label>
-        <div class="rename-pair">
-          <label>名称<input name="name"></label><label class="server-user">用户<input name="user" autocomplete="username"></label>
-          <label><span class="server-host-label">主机</span><input name="host" spellcheck="false"></label><label class="server-port">端口<input name="port" type="number" value="22" min="1" max="65535"></label>
-        </div>
-        <div class="sftp-auth-options">
-        <label>已核验的主机指纹<input name="fingerprint" placeholder="SHA256:…" spellcheck="false"></label>
-        <label>登录方式<select name="auth"><option value="password">密码</option><option value="key">私钥</option><option value="agent">SSH Agent</option></select></label>
-        <label>私钥路径<input name="keyFile" spellcheck="false"></label>
-        </div>
-        <div class="rclone-options" hidden>
-          <label>rclone 配置文件<input name="rcloneConfig" spellcheck="false"></label>
-          <label>rclone 可执行文件<input name="program" placeholder="留空自动检测" spellcheck="false"></label>
-          <button type="button" data-rclone-configure>配置或登录 rclone 远端…</button>
-        </div>
-        <label class="server-password">密码或私钥口令<input name="secret" type="password" autocomplete="off"></label>
-        <label data-server-remember><input name="remember" type="checkbox">将凭据保存到系统凭据库</label>
-        <label>远程起始目录<input name="start" placeholder="留空使用远程主目录"></label>
-        <label>服务器图标<select name="icon"><option value="">默认</option><option value="network">网络</option><option value="folder">文件夹</option><option value="storage">存储</option></select></label>
-        <div class="browse-checks" data-server-automatic hidden>
-          <label><input name="autoStartup" type="checkbox">设为启动连接</label>
-          <label><input name="onDemand" type="checkbox">从侧栏打开时自动连接</label>
-        </div>
-        <div class="template-buttons"><button type="button" data-server-save>保存</button><button type="button" data-server-remove>移除</button><button type="submit" class="operation-confirm">连接</button></div>
-      </details>
-      <section class="server-directory" hidden aria-label="远程目录">
-        <p data-server-connected></p>
-        <label>远程路径<input name="remotePath" spellcheck="false"></label>
-        <div class="template-buttons"><button type="button" data-server-go>前往</button><button type="button" data-server-parent>上一级</button><button type="button" data-server-disconnect>断开</button></div>
-        <div class="server-transfer-target" data-server-remote-drop>
-          <ul class="server-items library-list"></ul>
-        </div>
-        <label class="browse-checks"><input type="checkbox" name="moveFiles"> 传输成功后，将原件保留到恢复区</label>
-        <div class="template-buttons" data-remote-move-group>
-          <label>本服务器目标目录<input name="moveDirectory" spellcheck="false" placeholder="/目标目录"></label>
-          <button type="button" data-server-move>移动远程所选</button>
-        </div>
-        <div class="template-buttons">
-          <button type="button" data-server-preview>预览文本</button>
-          <button type="button" data-server-preview-clear hidden>清空预览</button>
-          <button type="button" data-server-edit hidden>编辑文本</button>
-          <button type="button" data-server-external-open disabled>用默认编辑器打开草稿</button>
-        </div>
-        <pre class="server-preview shelf-digests" hidden></pre>
-        <section class="server-edit" hidden>
-          <label>远程文本草稿<textarea name="serverText" rows="9" spellcheck="false"></textarea></label>
-          <div class="template-buttons">
-            <button type="button" data-server-save-text>保存到服务器</button>
-            <button type="button" data-server-discard-text>放弃草稿</button>
+      <header class="server-header">
+        <span class="server-header-icon" data-icon="server" aria-hidden="true"></span>
+        <h2 id="servers-title" tabindex="-1" autofocus>服务器连接</h2>
+        <button type="button" data-server-dock title="停靠在本地窗格旁">停靠</button>
+        <button type="button" class="server-dismiss" data-icon="close" aria-label="关闭" title="关闭"></button>
+      </header>
+      <div class="server-body">
+        <details class="server-profile" open>
+          <summary>连接配置</summary>
+          <div class="server-fields">
+            <div class="server-field-row">
+              <label>已保存服务器<select name="profile"></select></label>
+              <label>协议<select name="protocol"><option value="sftp">SFTP</option><option value="webdav">WebDAV HTTPS</option><option value="rclone">rclone（FTP、FTPS、网盘、对象存储）</option></select></label>
+            </div>
+            <div class="server-field-row">
+              <label>名称<input name="name"></label>
+              <label class="server-user">用户<input name="user" autocomplete="username"></label>
+            </div>
+            <div class="server-field-row server-address">
+              <label><span class="server-host-label">主机</span><input name="host" spellcheck="false"></label>
+              <label class="server-port">端口<input name="port" type="number" value="22" min="1" max="65535"></label>
+            </div>
+            <div class="server-fields sftp-auth-options">
+              <div class="server-field-row server-fingerprint">
+                <label>已核验的主机指纹<input name="fingerprint" placeholder="SHA256:…" spellcheck="false"></label>
+                <label>登录方式<select name="auth"><option value="password">密码</option><option value="key">私钥</option><option value="agent">SSH Agent</option></select></label>
+              </div>
+              <label class="server-key-file">私钥路径<input name="keyFile" spellcheck="false"></label>
+            </div>
+            <div class="server-fields rclone-options" hidden>
+              <label>rclone 配置文件<input name="rcloneConfig" spellcheck="false"></label>
+              <label>rclone 可执行文件<input name="program" placeholder="留空自动检测" spellcheck="false"></label>
+              <button type="button" data-rclone-configure>配置或登录 rclone 远端…</button>
+            </div>
+            <label class="server-password"><span data-server-secret-label>密码</span><input name="secret" type="password" autocomplete="off"></label>
+            <label class="server-check" data-server-remember><input name="remember" type="checkbox">将凭据保存到系统凭据库</label>
+            <details class="server-advanced">
+              <summary>高级设置</summary>
+              <div class="server-fields">
+                <div class="server-field-row">
+                  <label>远程起始目录<input name="start" placeholder="留空使用远程主目录"></label>
+                  <label>服务器图标<select name="icon"><option value="">默认</option><option value="network">网络</option><option value="folder">文件夹</option><option value="storage">存储</option></select></label>
+                </div>
+                <div class="server-fields" data-server-automatic hidden>
+                  <label class="server-check"><input name="autoStartup" type="checkbox">设为启动连接</label>
+                  <label class="server-check"><input name="onDemand" type="checkbox">从侧栏打开时自动连接</label>
+                </div>
+              </div>
+            </details>
           </div>
-        </section>
-        <div class="template-buttons" data-server-external-actions hidden>
-          <button type="button" data-server-external-publish>提交外部草稿</button>
-          <button type="button" data-server-external-keep>保留为本地草稿</button>
+        </details>
+        <details class="server-system-share">
+          <summary>连接系统网络共享</summary>
+          <div class="server-fields">
+            <label>共享地址<input name="shareURL" placeholder="smb://server/share" spellcheck="false"></label>
+            <div class="template-buttons">
+              <button type="button" data-server-system>交给系统文件管理器</button>
+              <button type="button" data-server-mount>连接为系统位置</button>
+            </div>
+          </div>
+        </details>
+        <div class="server-transfer-target" data-server-local-drop>
+          <p><span>本地窗格</span> <span class="server-local-target"></span></p>
+          <button type="button" data-server-drag-local draggable="true" hidden></button>
         </div>
-        <div class="template-buttons"><button type="button" data-server-download>下载所选到本地窗格</button><button type="button" data-server-shelf>加入暂存架</button><button type="button" data-server-upload>上传本地所选</button></div>
-        <details class="server-share" hidden>
-          <summary>公开分享链接</summary>
-          <p>任何获得链接的人都可能访问此文件，有效期由存储服务决定。</p>
-          <button type="button" data-server-share>生成公开链接</button>
-          <label data-server-link hidden>分享链接<input name="publicLink" type="url" readonly></label>
-          <button type="button" data-server-copy-link hidden>拷贝链接</button>
-        </details>
-        <details class="server-copy" hidden>
-          <summary>传输所选文件到另一台服务器</summary>
-          <label>目标服务器<select name="copyProfile"></select></label>
-          <label>目标目录<input name="copyDirectory" spellcheck="false" placeholder="绝对路径"></label>
-          <label>目标密码或私钥口令<input name="copySecret" type="password" autocomplete="off"></label>
-          <button type="button" data-server-copy disabled>确认复制</button>
-        </details>
-      </section>
-      <p class="operation-feedback" role="status" hidden></p>
-      <div class="dialog-actions"><button type="button" data-server-close class="operation-cancel">关闭</button></div>
+        <section class="server-directory" hidden aria-label="远程目录">
+          <div class="server-directory-heading">
+            <h3 data-server-connected></h3>
+            <button type="button" data-server-disconnect>断开</button>
+          </div>
+          <div class="server-directory-navigation">
+            <label>远程路径<input name="remotePath" spellcheck="false"></label>
+            <div class="template-buttons"><button type="button" data-server-go>前往</button><button type="button" data-server-parent>上一级</button></div>
+          </div>
+          <div class="server-transfer-target" data-server-remote-drop>
+            <ul class="server-items library-list"></ul>
+          </div>
+          <label class="server-check"><input type="checkbox" name="moveFiles"> 传输成功后，将原件保留到恢复区</label>
+          <div class="template-buttons" data-remote-move-group>
+            <label>本服务器目标目录<input name="moveDirectory" spellcheck="false" placeholder="/目标目录"></label>
+            <button type="button" data-server-move>移动远程所选</button>
+          </div>
+          <div class="template-buttons">
+            <button type="button" data-server-preview>预览文本</button>
+            <button type="button" data-server-preview-clear hidden>清空预览</button>
+            <button type="button" data-server-edit hidden>编辑文本</button>
+            <button type="button" data-server-external-open disabled>用默认编辑器打开草稿</button>
+          </div>
+          <pre class="server-preview shelf-digests" hidden></pre>
+          <section class="server-edit" hidden>
+            <label>远程文本草稿<textarea name="serverText" rows="9" spellcheck="false"></textarea></label>
+            <div class="template-buttons">
+              <button type="button" data-server-save-text>保存到服务器</button>
+              <button type="button" data-server-discard-text>放弃草稿</button>
+            </div>
+          </section>
+          <div class="template-buttons" data-server-external-actions hidden>
+            <button type="button" data-server-external-publish>提交外部草稿</button>
+            <button type="button" data-server-external-keep>保留为本地草稿</button>
+          </div>
+          <div class="template-buttons"><button type="button" data-server-download>下载所选到本地窗格</button><button type="button" data-server-shelf>加入暂存架</button><button type="button" data-server-upload>上传本地所选</button></div>
+          <details class="server-share" hidden>
+            <summary>公开分享链接</summary>
+            <p>任何获得链接的人都可能访问此文件，有效期由存储服务决定。</p>
+            <button type="button" data-server-share>生成公开链接</button>
+            <label data-server-link hidden>分享链接<input name="publicLink" type="url" readonly></label>
+            <button type="button" data-server-copy-link hidden>拷贝链接</button>
+          </details>
+          <details class="server-copy" hidden>
+            <summary>传输所选文件到另一台服务器</summary>
+            <label>目标服务器<select name="copyProfile"></select></label>
+            <label>目标目录<input name="copyDirectory" spellcheck="false" placeholder="绝对路径"></label>
+            <label>目标密码或私钥口令<input name="copySecret" type="password" autocomplete="off"></label>
+            <button type="button" data-server-copy disabled>确认复制</button>
+          </details>
+        </section>
+      </div>
+      <footer class="server-footer">
+        <p class="operation-feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" data-server-remove>移除</button>
+          <div class="server-footer-buttons">
+            <button type="button" data-server-close class="operation-cancel">关闭</button>
+            <button type="button" data-server-save>保存配置</button>
+            <button type="submit" class="operation-confirm">连接</button>
+          </div>
+        </div>
+      </footer>
     </form>
   </dialog>
   <dialog id="file-colors" aria-labelledby="file-colors-title">

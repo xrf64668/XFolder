@@ -13,6 +13,9 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   const items = dialog.querySelector(".server-items");
   const status = dialog.querySelector("[role=status]");
   const close = dialog.querySelector("[data-server-close]");
+  const dismissButton = dialog.querySelector(".server-dismiss");
+  const secretLabel = dialog.querySelector("[data-server-secret-label]");
+  const remove = dialog.querySelector("[data-server-remove]");
   const upload = dialog.querySelector("[data-server-upload]");
   const download = dialog.querySelector("[data-server-download]");
   const stash = dialog.querySelector("[data-server-shelf]");
@@ -33,6 +36,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   const path = form.elements.remotePath;
   const api = () => window.go.main.Browser;
   const localDrop = dialog.querySelector("[data-server-local-drop]");
+  const localTarget = localDrop.querySelector(".server-local-target");
   const remoteDrop = dialog.querySelector("[data-server-remote-drop]");
   const localDrag = dialog.querySelector("[data-server-drag-local]");
   const moveGroup = dialog.querySelector("[data-remote-move-group]");
@@ -63,7 +67,8 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     dialog.dataset.docked = document.documentElement.dataset.remoteDocked = String(!docked);
     if (docked) dialog.showModal();
     else dialog.show();
-    dock.textContent = docked ? "停靠在本地窗格旁" : "恢复为对话框";
+    dock.textContent = docked ? "停靠" : "取消停靠";
+    dock.title = docked ? "停靠在本地窗格旁" : "恢复为对话框";
     dock.focus();
   });
 
@@ -275,6 +280,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     }
   });
   function setFields(profile) {
+    remove.disabled = !profile;
     for (const key of ["protocol", "name", "host", "port", "user", "fingerprint", "auth", "keyFile", "start", "program", "icon"]) {
       form.elements[key].value = profile?.[key] ?? ({ protocol: "sftp", port: 22, auth: "password" }[key] ?? "");
     }
@@ -301,13 +307,15 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   }
   function protocolChanged(resetPort) {
     const protocol = form.elements.protocol.value;
+    const auth = form.elements.auth.value;
     form.querySelector(".sftp-auth-options").hidden = protocol !== "sftp";
     form.querySelector(".rclone-options").hidden = protocol !== "rclone";
-    form.querySelector(".server-password").hidden = protocol === "rclone";
+    form.querySelector(".server-key-file").hidden = auth !== "key";
+    form.querySelector(".server-password").hidden = protocol === "rclone" || protocol === "sftp" && auth === "agent";
+    secretLabel.textContent = protocol === "sftp" && auth === "key" ? "私钥口令" : "密码";
     form.querySelector(".server-port").hidden = protocol === "rclone";
     form.querySelector(".server-user").hidden = protocol === "rclone";
     form.querySelector(".server-host-label").textContent = protocol === "rclone" ? "rclone 远端别名" : "主机";
-    const auth = form.elements.auth.value;
     const canRemember = protocol === "webdav" || protocol === "sftp" && auth !== "agent";
     form.elements.remember.disabled = !canRemember;
     form.querySelector("[data-server-remember]").hidden = !canRemember;
@@ -326,12 +334,16 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     report("");
     dialog.setAttribute("aria-busy", "true");
     close.textContent = "取消操作";
+    dismissButton.title = "取消操作";
+    dismissButton.setAttribute("aria-label", dismissButton.title);
     try { await task(); }
     catch (error) { report(String(error?.message ?? error), true); }
     finally {
       running = false;
       dialog.removeAttribute("aria-busy");
       close.textContent = "关闭";
+      dismissButton.title = "关闭";
+      dismissButton.setAttribute("aria-label", dismissButton.title);
     }
   }
   async function dismiss() {
@@ -340,6 +352,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   }
   profiles.addEventListener("change", () => { if (!running) setFields(saved.find(profile => profile.name === profiles.value)); });
   close.addEventListener("click", dismiss);
+  dismissButton.addEventListener("click", dismiss);
   dialog.addEventListener("cancel", event => {
     if (running || !canLeaveDraft()) {
       event.preventDefault();
@@ -349,7 +362,8 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   dialog.addEventListener("close", () => {
     if (docking) { docking = false; return; }
     dialog.dataset.docked = document.documentElement.dataset.remoteDocked = "false";
-    dock.textContent = "停靠在本地窗格旁";
+    dock.textContent = "停靠";
+    dock.title = "停靠在本地窗格旁";
     form.elements.secret.value = copySecret.value = "";
     clearPreview();
     clearDraft();
@@ -378,7 +392,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     if (!remember) form.elements.secret.value = secret;
     report("已保存服务器配置");
   }));
-  dialog.querySelector("[data-server-remove]").addEventListener("click", () => call(async () => {
+  remove.addEventListener("click", () => call(async () => {
     if (!profiles.value) return;
     saved = await api().ServerProfiles("remove", profiles.value, {});
     profilesChanged(saved);
@@ -504,7 +518,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   copy.addEventListener("click", () => call(() => transferToServer(selection)));
   function open(requested) {
     if (document.querySelector("dialog[open]")) return;
-    dialog.querySelector(".server-local-target").textContent = active().snapshot?.path ?? "";
+    localTarget.title = localTarget.textContent = active().snapshot?.path ?? "";
     form.elements.moveFiles.checked = false;
     setActive(browser);
     dialog.showModal();

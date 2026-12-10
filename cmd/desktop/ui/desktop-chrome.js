@@ -19,6 +19,7 @@ const desktopIcons = {
   palette: '<path d="M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1.4-3.4A1.5 1.5 0 0 1 16.5 15H19a2 2 0 0 0 2-2c0-5.5-4-10-9-10Z"/><path d="M7 12h.01M9 7h.01M14 7h.01M17 10h.01"/>',
   sort: '<path d="M8 5v14m-3-3 3 3 3-3m5 3V5m-3 3 3-3 3 3"/>',
   more: '<path d="M5 12h.01m7 0h.01m7 0h.01" stroke-width="3"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
   desktop: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 8h.01m0 9h.01"/>',
   settings: '<path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/>',

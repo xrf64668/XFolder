@@ -755,16 +755,48 @@ button:disabled .transfer-arrow { color: inherit; }
 .hash-results dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; user-select: text; }
 .archive-items { max-height: 35vh; overflow: auto; padding: .25rem .4rem; background: var(--control); border-radius: .375rem; }
 .archive-items label { overflow-wrap: anywhere; }
-.archive-row { position: relative; }
-.archive-disclosure, .archive-inline { display: none; }
-.listing[data-view="list"] .archive-disclosure {
-  display: grid; place-items: center; position: absolute; inset: .25rem auto auto .125rem;
-  width: 1rem; height: 1.625rem; border: 0; border-radius: .25rem; background: transparent; color: var(--secondary); padding: 0;
+.listing[data-view="list"] {
+  --disclosure-gutter: 1.625rem;
+  --entry-inset: calc(var(--disclosure-gutter) + .125rem);
 }
-.archive-disclosure:hover { background: var(--hover); }
-.archive-disclosure[aria-expanded="true"] { transform: rotate(90deg); }
+.listing[data-view="list"] .entry-with-disclosure {
+  display: grid;
+  grid-template-columns: var(--disclosure-gutter) minmax(0, 1fr);
+  isolation: isolate;
+}
+.entry-with-disclosure > :is(.entry, .directory-tree-entry) { grid-area: 1 / 1 / 2 / -1; }
+.entry-with-disclosure > :is(.directory-branch, .archive-inline) { grid-column: 1 / -1; min-width: 0; }
+.entry-disclosure, .archive-inline { display: none; }
+.listing[data-view="list"] .entry-disclosure {
+  display: grid;
+  grid-area: 1 / 1;
+  place-self: center;
+  place-items: center;
+  z-index: 1;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: .3125rem;
+  background: transparent;
+  color: var(--secondary);
+}
+.listing[data-view="list"] .entry-disclosure:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
+.entry-disclosure::before {
+  width: .375rem;
+  height: .375rem;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  border-radius: 1px;
+  content: "";
+  transform: translateX(-1.5px) rotate(45deg);
+}
+.entry-disclosure[aria-expanded="true"]::before { transform: translateY(-1.5px) rotate(135deg); }
+/* Center the folder silhouette including the tab above its body. */
+.listing[data-view="list"] .entry-icon.folder { transform: translateY(.09rem); }
 .listing[data-view="list"] .archive-inline:not([hidden]) {
-  display: grid; justify-items: start; gap: .35rem; margin: 0 .5rem .45rem 1.25rem;
+  display: grid; justify-items: start; gap: .35rem; margin: 0 .5rem .45rem;
+  margin-inline-start: calc(var(--disclosure-gutter) / 2);
   padding: .35rem .6rem; border-inline-start: 1px solid var(--line); color: var(--secondary); font-size: .75rem;
 }
 .archive-inline ul { width: 100%; max-height: 12rem; margin: 0; padding: 0; list-style: none; overflow: auto; }
@@ -773,13 +805,15 @@ button:disabled .transfer-arrow { color: inherit; }
 .directory-branch { display: none; list-style: none; margin: 0; padding: 0; }
 .listing[data-view="list"] .directory-branch:not([hidden]) {
   display: block;
-  margin-inline-start: 1rem;
+  margin-inline-start: calc(var(--disclosure-gutter) / 2);
+  padding-inline-start: .125rem;
   border-inline-start: 1px solid var(--line);
 }
 .directory-tree-entry, .directory-branch-more {
   width: 100%;
   min-height: var(--list-row);
-  padding: .15rem .6rem .15rem 1.25rem;
+  padding: .15rem .6rem;
+  padding-inline-start: var(--entry-inset);
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -787,7 +821,8 @@ button:disabled .transfer-arrow { color: inherit; }
 }
 .directory-tree-entry:is(:hover, :focus-visible), .directory-branch-more:hover { background: var(--hover); }
 .directory-branch :is(.directory-branch-message, .directory-branch-more) {
-  padding: .25rem 1.25rem;
+  padding: .25rem .6rem;
+  padding-inline-start: var(--entry-inset);
   color: var(--secondary);
   overflow-wrap: anywhere;
   font-size: .75rem;
@@ -1636,7 +1671,7 @@ body > .workspace { grid-row: 3; }
 .chrome-density button { min-height: 1.375rem; font-size: .6875rem; }
 .pane-header .pane-side, .pane-tools { flex-shrink: 0; }
 .pane-tools button { min-height: 1.5rem; padding-block: .15rem; }
-.listing[data-view="list"] :is(.columns, .entry) { padding-inline: .75rem; }
+.listing[data-view="list"] :is(.columns, .entry) { padding-inline: var(--entry-inset) .75rem; }
 .listing .entry :is(.size-column, .modified-column) { font-variant-numeric: tabular-nums; }
 .listing[data-view="icons"] .entries { gap: .5rem; padding: .625rem; }
 .listing[data-view="icons"] .entry { border: 1px solid var(--line); border-radius: .25rem; }

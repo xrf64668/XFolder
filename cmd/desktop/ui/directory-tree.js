@@ -12,12 +12,11 @@ function createDirectoryTree(pane, { read, open, clearSelection }) {
     let request = 0;
     branch.id = `directory-branch-${pane}-${++nextID}`;
     button.type = "button";
-    button.className = "archive-disclosure directory-disclosure";
-    button.textContent = "›";
+    button.className = "entry-disclosure directory-disclosure";
     button.setAttribute("aria-controls", branch.id);
     branch.className = "directory-branch";
     branch.setAttribute("aria-label", `${name} 的内容`);
-    item.classList.add("archive-row");
+    item.classList.add("entry-with-disclosure");
     item.prepend(button);
     item.append(branch);
 

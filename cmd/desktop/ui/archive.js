@@ -61,8 +61,7 @@ function attachArchiveDisclosure(item, pane, snapshot, index) {
   members.hidden = true;
   const toggle = document.createElement("button");
   toggle.type = "button";
-  toggle.className = "archive-disclosure";
-  toggle.textContent = "›";
+  toggle.className = "entry-disclosure archive-disclosure";
   toggle.setAttribute("aria-label", `展开 ${name}`);
   toggle.setAttribute("aria-controls", members.id);
   toggle.setAttribute("aria-expanded", "false");
@@ -75,7 +74,7 @@ function attachArchiveDisclosure(item, pane, snapshot, index) {
     toggle.setAttribute("aria-label", `${expanding ? "收起" : "展开"} ${name}`);
     if (expanding) renderArchiveMembers(members, pane, snapshot, index, () => members.isConnected && request === ticket);
   });
-  item.classList.add("archive-row");
+  item.classList.add("entry-with-disclosure");
   item.prepend(toggle);
   item.append(members);
 }

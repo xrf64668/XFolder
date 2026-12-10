@@ -71,10 +71,10 @@ function createFilePreview(container, gallery = false) {
     show(first);
   }
   return {
-    update(show, pane, snapshot, row) {
+    update(show, pane, snapshot, row, keepEmpty = false) {
       const entry = snapshot?.entries[row];
-      show = show && (gallery || Boolean(entry));
-      const key = show ? `${pane}:${snapshot?.revision}:${row}` : "";
+      show = show && (gallery || keepEmpty || Boolean(entry));
+      const key = show ? entry ? `${pane}:${snapshot?.revision}:${row}` : "empty" : "";
       if (key === last) return;
       last = key;
       const ticket = ++generation;
@@ -82,7 +82,9 @@ function createFilePreview(container, gallery = false) {
       container.replaceChildren();
       if (!show) return;
       if (!entry) {
-        container.append(text("p", "选择项目以预览"));
+        const placeholder = text("p", "选择项目以预览");
+        placeholder.className = "inspector-empty";
+        container.append(placeholder);
         return;
       }
       const artwork = document.createElement("div");

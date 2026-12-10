@@ -25,6 +25,7 @@
   <script src="connections.js" defer></script>
   <script src="updates.js" defer></script>
   <script src="application-menu.js" defer></script>
+  <script src="desktop-chrome.js" defer></script>
   <script src="browser.js" defer></script>
 </head>
 <body>
@@ -32,8 +33,29 @@
     <div class="app-identity">
       <img class="app-mark" src="app-icon.png" alt="" draggable="false">
       <h1>XFolder</h1>
-      <div class="library-commands" role="group" aria-label="快速导航">
-        <button type="button" id="sidebar-toggle" aria-controls="desktop-sidebar" aria-pressed="false" disabled>位置</button>
+    </div>
+    <button type="button" class="chrome-button chrome-icon-only" id="sidebar-toggle" data-icon="sidebar" aria-label="切换侧边栏" title="切换侧边栏" aria-controls="desktop-sidebar" aria-pressed="false" disabled></button>
+    <nav id="workspace-tabs" aria-label="窗口工作区标签" hidden></nav>
+    <details class="chrome-menu" id="chrome-workspaces">
+      <summary class="chrome-button" data-icon="workspaces">工作区</summary>
+      <div class="chrome-popover">
+        <div data-saved-workspaces></div>
+        <button type="button" class="chrome-choice" data-chrome-command="workspaces">管理工作区…</button>
+      </div>
+    </details>
+    <button type="button" class="chrome-button chrome-save" data-chrome-command="save-workspace" data-icon="add" title="保存当前工作区" aria-label="保存当前工作区"><span>保存工作区</span></button>
+    <div class="chrome-top-actions">
+      <button type="button" class="chrome-button chrome-search" data-chrome-command="global-search" data-icon="search"><span>搜索</span></button>
+      <button type="button" class="chrome-button chrome-icon-only" data-chrome-command="desktop-toggle" data-icon="desktop" title="显示或恢复桌面窗口" aria-label="显示或恢复桌面窗口" hidden></button>
+      <div class="chrome-accents" role="group" aria-label="主题主色">
+        <button type="button" data-accent="blue" aria-label="蓝色主题" title="蓝色主题" aria-pressed="true"></button>
+        <button type="button" data-accent="teal" aria-label="青绿主题" title="青绿主题" aria-pressed="false"></button>
+        <button type="button" data-accent="violet" aria-label="紫色主题" title="紫色主题" aria-pressed="false"></button>
+      </div>
+      <button type="button" class="chrome-button chrome-icon-only" data-chrome-command="theme" data-icon="theme" title="切换深浅色" aria-label="切换深浅色"></button>
+    </div>
+    <div class="chrome-command-sources" hidden>
+      <div class="library-commands">
         <button type="button" data-library="bookmarks">书签</button>
         <button type="button" data-library="workspaces">工作区</button>
         <button type="button" id="address-visibility" aria-pressed="true">地址栏</button>
@@ -45,9 +67,6 @@
         <button type="button" id="quick-launch-open">快捷启动</button>
         <button type="button" id="servers-open">服务器</button>
         <button type="button" id="command-settings-open">命令设置</button>
-        <div class="custom-toolbar" aria-label="自定义工具栏" hidden></div>
-        <button type="button" id="toolbar-more" aria-controls="toolbar-commands" aria-expanded="false">更多命令</button>
-        <div id="toolbar-commands" class="address-popup" role="group" aria-label="更多命令" hidden></div>
         <select id="workspace-layout" aria-label="窗格布局" title="窗格布局" disabled>
           <option value="auto">自动双窗格</option>
           <option value="left-split">左一右二</option>
@@ -70,7 +89,6 @@
           </optgroup>
         </select>
       </div>
-    </div>
     <div class="command-bar">
       <span class="command-target" id="command-target">左窗格</span>
       <div class="commands" role="group" aria-label="文件操作" aria-describedby="command-target">
@@ -80,13 +98,12 @@
         <button type="button" data-operation="move" disabled><span class="command-label">移动到右窗格</span><span class="transfer-arrow" aria-hidden="true">→</span></button>
       </div>
     </div>
+    </div>
   </header>
-  <nav id="workspace-tabs" aria-label="窗口工作区标签" hidden></nav>
   <div id="state-warning" class="state-warning" role="status" hidden></div>
   <main class="workspace" id="workspace" aria-label="文件窗格">
     <aside id="desktop-sidebar" class="sidebar" aria-label="位置" hidden>
-      <nav id="desktop-locations" aria-label="本地位置"></nav>
-      <nav id="volume-locations" aria-label="磁盘和网络位置"></nav>
+      <section class="sidebar-section"><h2>位置</h2><nav id="desktop-locations" aria-label="本地位置"></nav></section>
       <nav id="sidebar-start" class="sidebar-start" aria-label="窗格起始位置" hidden></nav>
       <nav id="sidebar-servers" class="sidebar-servers sidebar-recent" aria-label="已保存服务器" hidden><h2>服务器</h2><div></div></nav>
       <nav id="sidebar-bookmarks" aria-label="目录书签" hidden></nav>
@@ -107,11 +124,71 @@
         <h2 id="sidebar-rename-title">快速重命名</h2>
         <div class="sidebar-rename-presets"></div>
       </nav>
-      <button class="location" type="button" id="refresh-locations">刷新位置</button>
+      <div class="sidebar-foot">
+        <button type="button" class="location" data-chrome-command="servers" data-icon="server">连接服务器</button>
+        <button type="button" class="location" data-chrome-command="settings" data-icon="settings">浏览设置</button>
+        <section class="sidebar-section"><h2>磁盘</h2><nav id="volume-locations" aria-label="磁盘和网络位置"></nav></section>
+        <button class="location" type="button" id="refresh-locations" data-icon="refresh">刷新位置</button>
+      </div>
     </aside>
     <div class="workspace-content">
+      <div class="workspace-toolbar" role="group" aria-label="文件工具栏">
+        <div class="chrome-tool-group chrome-history">
+          <button type="button" class="chrome-button chrome-icon-only" data-chrome-command="back" data-icon="back" aria-label="后退" title="后退"></button>
+          <button type="button" class="chrome-button chrome-icon-only" data-chrome-command="forward" data-icon="forward" aria-label="前进" title="前进"></button>
+        </div>
+        <details class="chrome-menu" id="chrome-layout">
+          <summary class="chrome-button chrome-outlined" data-icon="layout">布局</summary>
+          <div class="chrome-popover chrome-layout-grid" aria-label="窗格布局"></div>
+        </details>
+        <div class="chrome-segment" role="group" aria-label="当前窗格视图">
+          <button type="button" data-chrome-view="list" aria-pressed="true">列表</button>
+          <button type="button" data-chrome-view="icons" aria-pressed="false">图标</button>
+          <button type="button" data-chrome-view="columns" aria-pressed="false">分栏</button>
+          <button type="button" data-chrome-view="gallery" aria-pressed="false">画廊</button>
+        </div>
+        <div class="chrome-tool-group chrome-file-tools">
+          <details class="chrome-menu" id="chrome-new">
+            <summary class="chrome-button chrome-tool" data-icon="add">新建</summary>
+            <div class="chrome-popover">
+              <button type="button" class="chrome-choice" data-chrome-command="create">新建文件…</button>
+              <button type="button" class="chrome-choice" data-chrome-command="mkdir">新建文件夹…</button>
+            </div>
+          </details>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="terminal" data-icon="terminal" title="在系统终端打开当前目录">终端</button>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="sync" data-icon="sync" title="比较或同步文件夹">同步</button>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="shelf" data-icon="tray">暂存架</button>
+          <details class="chrome-menu" id="chrome-preview">
+            <summary class="chrome-button chrome-tool" data-icon="preview">预览</summary>
+            <div class="chrome-popover">
+              <button type="button" class="chrome-choice" data-chrome-preview="shared-right">窗口右侧</button>
+              <button type="button" class="chrome-choice" data-chrome-preview="shared">窗口底部</button>
+              <button type="button" class="chrome-choice" data-chrome-preview="pane">各窗格底部</button>
+              <button type="button" class="chrome-choice" data-chrome-preview="off">关闭预览</button>
+            </div>
+          </details>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="rename-selection" data-icon="rename">重命名</button>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="archive-selection" data-icon="archive">归档</button>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="colors" data-icon="palette">着色</button>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="folder-display" data-icon="sort">排序</button>
+        </div>
+        <button type="button" id="toolbar-more" class="chrome-button chrome-icon-only" data-icon="more" aria-label="更多命令" title="更多命令" aria-controls="toolbar-commands" aria-expanded="false"></button>
+        <div id="toolbar-commands" class="address-popup" role="group" aria-label="更多命令" hidden></div>
+        <div class="custom-toolbar" aria-label="自定义工具栏" hidden></div>
+      </div>
       <div class="pane-grid" id="pane-grid" data-layout="auto"></div>
       <aside id="workspace-inspector" class="file-inspector" aria-label="共享文件预览" hidden></aside>
+      <footer class="workspace-status">
+        <button type="button" class="chrome-button" data-chrome-command="recovery" data-icon="activity">操作记录</button>
+        <div class="chrome-density">
+          <span>视图密度</span>
+          <div class="chrome-segment" role="group" aria-label="列表密度">
+            <button type="button" data-density="compact" aria-pressed="false">紧凑</button>
+            <button type="button" data-density="standard" aria-pressed="true">标准</button>
+            <button type="button" data-density="roomy" aria-pressed="false">宽松</button>
+          </div>
+        </div>
+      </footer>
     </div>
     <aside class="sidebar" id="right-sidebar" aria-label="右侧栏" hidden>
       <nav class="sidebar-mirror" data-mirror="local" aria-label="本地位置"></nav>

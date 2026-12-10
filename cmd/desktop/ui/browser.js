@@ -19,7 +19,7 @@ if (navigator.userAgent.includes("Macintosh")) {
 const template = document.querySelector("#pane-template");
 document.querySelector(".topbar").addEventListener("dblclick", event => {
   if (document.documentElement.dataset.platform !== "darwin" || event.button !== 0 ||
-    event.target.closest("button, a, input, select, textarea")) return;
+    event.target.closest("button, a, input, select, textarea, summary")) return;
   window.go.main.Browser.ToggleMacWindowFill();
 });
 const workspace = document.querySelector("#workspace");
@@ -60,6 +60,7 @@ let systemTrashAvailable = false;
 let desktopMenuSignature;
 let addressVisible = true;
 let browsePreferences = { preview: "off" };
+let browseOverridesPending = Promise.resolve();
 let savedWorkspaceNames = [];
 let folderDisplays = new Map();
 let draggedEntry;
@@ -68,6 +69,7 @@ const sidebarRename = document.querySelector("#sidebar-rename");
 const rightSidebar = document.querySelector("#right-sidebar");
 const rightGroup = name => rightSidebar.querySelector(`[data-mirror="${name}"]`);
 let commandSettings;
+let desktopChrome;
 let menuBarState = "";
 let macDesktopState = "";
 let fileColors = {};
@@ -134,7 +136,8 @@ function updateCommands() {
   const source = panes[activePane]?.getState();
   if (!source) return;
   const shared = browsePreferences.preview === "shared" || browsePreferences.preview === "shared-right";
-  sharedPreview.update(shared && source.showInspector, activePane, source.snapshot, source.previewRow);
+  sharedPreview.update(shared && source.showInspector, activePane, source.snapshot, source.previewRow,
+    browsePreferences.preview === "shared-right");
   const targets = transferTargets(activePane);
   const busy = layoutBusy || paneNavigationBusy();
   layoutChooser.disabled = busy || !source.snapshot;
@@ -174,6 +177,15 @@ function updateCommands() {
       const arrow = button.querySelector(".transfer-arrow");
       arrow.hidden = paneNames.length !== 2 || targets.length !== 1;
       arrow.textContent = target === 0 ? "←" : "→";
+    }
+  }
+  if (desktopChrome) {
+    desktopChrome.render({ view: source.view, preview: browsePreferences.preview, hiddenStatus: browsePreferences.hideStatus,
+      disabled: layoutChooser.disabled, actions: desktopActions() });
+    for (const button of document.querySelectorAll(".sidebar [data-location]")) {
+      const side = button.closest("#right-sidebar") ? 1 : 0;
+      const current = panes[sidebarPane(side)].getState().snapshot?.path;
+      button.setAttribute("aria-current", String(current === button.title));
     }
   }
 }
@@ -770,7 +782,7 @@ function createPane(index) {
       const row = ensureRow(selected >= 0 ? selected : entryOrder[0]);
       if (row) selectRow(row, mode);
     },
-    getState: () => ({ snapshot, selected, previewRow: previewRow(), showInspector: showInspector(),
+    getState: () => ({ snapshot, selected, previewRow: previewRow(), showInspector: showInspector(), view: display?.view ?? snapshot?.viewMode ?? "list",
       rows: entryOrder.filter(index => marked.has(index)), busy, searching: search.active() }),
   };
 }
@@ -1035,6 +1047,7 @@ sidebarBookmarks = bindBookmarks([document.querySelector("#sidebar-bookmarks"), 
   report: message => panes[activePane].status(message, true),
 });
 const libraryForm = libraryDialog.querySelector(".workspace-save");
+const librarySave = libraryForm.querySelector("button[type='submit']");
 const libraryMessage = libraryDialog.querySelector(".library-feedback");
 const bookmarkAdd = libraryDialog.querySelector(".bookmark-add");
 let libraryMode = "";
@@ -1076,6 +1089,7 @@ function applyLibraryView(view) {
 }
 
 function renderSidebarWorkspaces(names) {
+  desktopChrome?.renderWorkspaceNames(names);
   if (document.documentElement.dataset.platform === "darwin") {
     window.go.main.Browser.UpdateMacDesktopWorkspaces(names).catch(() => {});
   }
@@ -1250,6 +1264,7 @@ function renderLibrary(view) {
 async function callLibrary(action, value = "") {
   if (libraryBusy) return;
   libraryBusy = true;
+  librarySave.disabled = true;
   setLibraryFeedback("");
   try {
     await Promise.all([focusPending, sidebarPending]);
@@ -1270,6 +1285,7 @@ async function callLibrary(action, value = "") {
     setLibraryFeedback(String(error?.message ?? error), true);
   } finally {
     libraryBusy = false;
+    librarySave.disabled = false;
   }
 }
 
@@ -1364,6 +1380,15 @@ const browseCategories = [...browseForm.querySelectorAll("[data-category]")];
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   document.documentElement.dataset.theme = browsePreferences.theme || (systemTheme.matches ? "dark" : "light");
+}
+
+function saveBrowseOverrides(prefs, index = activePane) {
+  browseOverridesPending = browseOverridesPending.catch(() => {}).then(async () => {
+    const api = window.go.main.Browser;
+    await api.SaveBrowsePreferences({ ...browsePreferences, ...prefs });
+    applyLibraryView(await api.Library("list", index, ""));
+  });
+  return browseOverridesPending;
 }
 systemTheme.addEventListener("change", applyTheme);
 applyTheme();
@@ -1987,8 +2012,10 @@ function installPlatform(info) {
     button.type = "button";
     button.className = "location";
     button.title = location.path;
+    button.dataset.location = "";
     label.textContent = location.name;
     button.append(label);
+    addDesktopIcon(button, location.volume ? "drive" : location.path === homeDirectory ? "home" : "folder");
     if (location.total > 0) {
       const capacity = document.createElement("progress");
       const free = document.createElement("small");
@@ -2034,6 +2061,7 @@ function installPlatform(info) {
   }
   sidebarToggle.disabled = !info.locations.length;
   if (info.locations.length) restoreSidebar(savedSidebar);
+  updateCommands();
 }
 
 sidebarToggle.addEventListener("click", () => {
@@ -2143,7 +2171,7 @@ function commandOptions() {
   ];
 }
 commandSettings = bindCommandPreferences(document.querySelector("#command-settings"), document.querySelector(".custom-toolbar"), commandOptions,
-  hidden => { commands.hidden = commandTarget.hidden = hidden; }, menu => {
+  hidden => { document.querySelector(".chrome-file-tools").hidden = hidden; }, menu => {
     if (document.documentElement.dataset.platform !== "darwin") return;
     scheduleMacApplicationMenu();
     const items = browsePreferences.desktopMenu ? menu.filter(item => !item.requiresSelection)
@@ -2154,6 +2182,63 @@ commandSettings = bindCommandPreferences(document.querySelector("#command-settin
     window.go.main.Browser.UpdateMacDesktopMenu(items).catch(() => { desktopMenuSignature = undefined; });
   });
 document.querySelector("#command-settings-open").addEventListener("click", commandSettings.open);
+
+function desktopActions() {
+  const index = activePane;
+  const pane = panes[index];
+  const { snapshot, rows, searching } = pane.getState();
+  const disabled = layoutChooser.disabled || Boolean(snapshot?.missingPath);
+  const filesUnavailable = disabled || searching || !rows.length;
+  const actions = new Map(commandOptions().map(action => [action.id, action]));
+  const add = (id, label, run, disabled = false) => actions.set(id, { id, label, run, disabled });
+  const click = id => () => document.querySelector(`#${id}`).click();
+  const onMac = document.documentElement.dataset.platform === "darwin";
+  add("global-search", onMac ? "聚焦搜索" : "搜索文件名", onMac ? openSpotlight : pane.openSearch, !onMac && disabled);
+  add("back", "后退", () => pane.navigate("back", "", true), disabled || !snapshot?.canBack);
+  add("forward", "前进", () => pane.navigate("forward", "", true), disabled || !snapshot?.canForward);
+  add("save-workspace", "保存当前工作区…", () => {
+    openLibrary("workspaces");
+    if (libraryDialog.open) libraryForm.elements.workspaceName.focus();
+  }, disabled);
+  add("new-workspace-tab", "新建工作区标签页", () => changeWorkspaceTab("new"), disabled || workspaceTabsState.titles.length >= 12);
+  add("theme", "切换深浅色", () => saveBrowseOverrides({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), disabled);
+  add("terminal", "在终端打开当前目录", () => window.go.main.Browser.OpenTool(index, snapshot.revision, -1, "terminal", browsePreferences.terminalApplication), disabled);
+  add("rename-selection", "重命名…", () => rows.length > 1
+    ? openBatchRename(index, snapshot, rows, browsePreferences.advancedRename) : openOperation(index, "rename"), filesUnavailable);
+  add("archive-selection", "压缩为 ZIP 或 7Z…", () => openArchive(index, snapshot, rows, false),
+    filesUnavailable || rows.some(row => snapshot.entries[row].symlink));
+  add("hash-selection", "文件哈希…", () => openHashes(index, snapshot.revision, rows),
+    filesUnavailable || rows.length > 2 || rows.some(row => snapshot.entries[row].directory || snapshot.entries[row].symlink));
+  add("folder-display", "文件夹显示和排序…", () => openFolderDisplay(index, snapshot, folderDisplays.get(snapshot.path)), disabled);
+  add("settings", "浏览设置…", click("browse-settings-open"), !addressLoaded);
+  add("address-toggle", "显示或隐藏地址栏", click("address-visibility"));
+  add("address-settings", "地址栏设置…", click("address-settings-open"), !addressLoaded);
+  add("archive-settings", "归档设置…", click("archive-settings-open"));
+  add("command-settings", "命令设置…", click("command-settings-open"));
+  return actions;
+}
+
+async function runDesktopAction(id) {
+  if (document.querySelector("dialog[open]")) return;
+  const action = desktopActions().get(id);
+  if (!action || action.disabled) return;
+  try { await action.run(); }
+  catch (error) { panes[activePane].status(String(error?.message ?? error), true); }
+}
+
+desktopChrome = bindDesktopChrome({
+  layout: layoutChooser,
+  paneCount: layout => layoutPaneNames[layout].length,
+  run: runDesktopAction,
+  view: mode => panes[activePane].setView(mode),
+  preview: async mode => {
+    if (mode === browsePreferences.preview || layoutChooser.disabled) return;
+    try { await saveBrowseOverrides({ preview: mode }); }
+    catch (error) { panes[activePane].status(String(error?.message ?? error), true); }
+  },
+});
+desktopChrome.renderWorkspaceNames(savedWorkspaceNames);
+updateCommands();
 const toolbarMore = document.querySelector("#toolbar-more");
 const toolbarCommands = document.querySelector("#toolbar-commands");
 function closeToolbarCommands(restoreFocus = false) {
@@ -2164,13 +2249,13 @@ function closeToolbarCommands(restoreFocus = false) {
 toolbarMore.addEventListener("click", () => {
   if (!toolbarCommands.hidden) { closeToolbarCommands(); return; }
   const bounds = toolbarMore.getBoundingClientRect();
-  toolbarCommands.replaceChildren(...commandOptions().map(item => {
+  toolbarCommands.replaceChildren(...[...desktopActions().values()].map(item => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "address-choice";
     button.textContent = item.label;
     button.disabled = Boolean(item.disabled);
-    button.addEventListener("click", () => { closeToolbarCommands(true); commandSettings.run(item.id); });
+    button.addEventListener("click", () => { closeToolbarCommands(true); runDesktopAction(item.id); });
     return button;
   }));
   toolbarCommands.hidden = false;
@@ -2180,7 +2265,7 @@ toolbarMore.addEventListener("click", () => {
   toolbarCommands.querySelector("button:not(:disabled)")?.focus();
 });
 document.addEventListener("pointerdown", event => {
-  if (!toolbarCommands.hidden && !toolbarCommands.contains(event.target) && event.target !== toolbarMore) closeToolbarCommands();
+  if (!toolbarCommands.hidden && !toolbarCommands.contains(event.target) && !toolbarMore.contains(event.target)) closeToolbarCommands();
 });
 toolbarCommands.addEventListener("keydown", event => {
   if (event.key === "Escape") { event.preventDefault(); closeToolbarCommands(true); }

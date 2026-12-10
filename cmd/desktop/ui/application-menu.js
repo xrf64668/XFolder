@@ -77,10 +77,7 @@ function macApplicationMenu(register, showKeys = false) {
   function browse(id, label, action, value, options = {}) {
     return item(id, label, () => pane.navigate(action, value, true), { ...options, disabled: notReady || options.disabled });
   }
-  async function setBrowse(prefs) {
-    await api.SaveBrowsePreferences({ ...browsePreferences, ...prefs });
-    applyLibraryView(await api.Library("list", index, ""));
-  }
+  const setBrowse = prefs => saveBrowseOverrides(prefs, index);
   async function setSort(sort) {
     const settings = { view: view || "list", sort: "name", group: "none", ...display, ...sort };
     const saved = await api.SaveFolderDisplay(index, snapshot.revision, settings);

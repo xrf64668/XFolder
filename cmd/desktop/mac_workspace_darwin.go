@@ -3,6 +3,7 @@ package main
 /*
 #cgo LDFLAGS: -framework CoreServices
 #include <stdlib.h>
+void xfolderDesktopStartupSize(int *width, int *height);
 void xfolderDesktopLayer(int enabled, const char *folder, int icons, int clickToShow);
 void xfolderTouchBar(int enabled, int customize);
 void xfolderDesktopWorkspaces(const char *names);
@@ -19,6 +20,12 @@ import (
 	"errors"
 	"unsafe"
 )
+
+func desktopStartupSize(width, height int) (int, int) {
+	w, h := C.int(width), C.int(height)
+	C.xfolderDesktopStartupSize(&w, &h)
+	return int(w), int(h)
+}
 
 func jumpSystemFilePanel(folder string) error {
 	value := C.CString(folder)

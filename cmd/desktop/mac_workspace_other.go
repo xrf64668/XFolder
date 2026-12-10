@@ -4,6 +4,8 @@ package main
 
 import "errors"
 
+func desktopStartupSize(width, height int) (int, int) { return width, height }
+
 func jumpSystemFilePanel(string) error { return errors.New("file panel navigation requires macOS") }
 
 func configureDesktopLayer(bool, string, bool, bool) {}

@@ -9,6 +9,17 @@ extern void xfolderDesktopWorkspace(char *name);
 extern void xfolderDesktopCommand(char *id, char *folder);
 extern void xfolderGlobalCommand(int command);
 
+void xfolderDesktopStartupSize(int *width, int *height) {
+    @autoreleasepool {
+        NSScreen *screen = NSScreen.screens.firstObject;
+        if (!screen) return;
+        NSSize available = screen.visibleFrame.size;
+        const int margin = 32;
+        *width = MIN(1440, MAX(1, (int)available.width - margin));
+        *height = MIN(900, MAX(1, (int)available.height - margin));
+    }
+}
+
 static void toMain(void (^task)(void)) {
     if ([NSThread isMainThread]) task();
     else dispatch_sync(dispatch_get_main_queue(), task);

@@ -37,7 +37,7 @@ function macApplicationMenu(register, showKeys = false) {
   const api = window.go.main.Browser;
   const index = activePane;
   const pane = panes[index];
-  const { snapshot, rows, busy, searching } = pane.getState();
+  const { snapshot, rows, busy, searching, previewSelection } = pane.getState();
   const modal = Boolean(document.querySelector("dialog[open]"));
   const typing = document.activeElement?.matches("input, textarea, select, [contenteditable]");
   const notReady = !snapshot || layoutBusy || busy || paneNavigationBusy();
@@ -45,6 +45,7 @@ function macApplicationMenu(register, showKeys = false) {
   const fileActionsDisabled = unavailable || searching;
   const row = rows.length === 1 ? rows[0] : -1;
   const entry = snapshot?.entries[row];
+  const quickLookSelection = previewSelection?.parts.length ? previewSelection : filePreviewSelection(index, snapshot, row);
   const tabCount = snapshot?.tabs.length ?? 0;
   const closeWindowKey = tabCount < 2 && workspaceTabsState.titles.length < 2 ? "Meta+KeyW" : undefined;
   const display = folderDisplays.get(snapshot?.path);
@@ -129,8 +130,8 @@ function macApplicationMenu(register, showKeys = false) {
       item("extract", "解压归档…", () => openArchive(index, snapshot, rows, true),
         { disabled: fileActionsDisabled || !isArchiveEntry(entry), icon: "shippingbox" }),
       item("archive-settings", "归档设置…", () => document.querySelector("#archive-settings-open").click(), { icon: "gearshape" }),
-      item("quick-look", "快速查看", () => previewSelectedItem(index, snapshot, row),
-        { disabled: fileActionsDisabled || !entry, key: "Meta+KeyY", icon: "eye" }),
+      item("quick-look", "快速查看", () => previewSelectedItem(quickLookSelection),
+        { disabled: fileActionsDisabled || !quickLookSelection, key: "Meta+KeyY", icon: "eye" }),
       separator,
       command("trash", "移至系统废纸篓…", "trash", searching),
       command("remove", "移至恢复区…", "arrow.uturn.backward.circle", searching),

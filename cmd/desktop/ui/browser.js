@@ -137,7 +137,7 @@ function updateCommands() {
   const source = panes[activePane]?.getState();
   if (!source) return;
   const shared = browsePreferences.preview === "shared" || browsePreferences.preview === "shared-right";
-  sharedPreview.update(shared && source.showInspector, activePane, source.snapshot, source.previewRow,
+  sharedPreview.update(shared && source.showInspector, source.previewSelection,
     browsePreferences.preview === "shared-right");
   const targets = transferTargets(activePane);
   const busy = layoutBusy || paneNavigationBusy();
@@ -223,6 +223,7 @@ function createPane(index) {
   let display;
   let marked = new Set();
   let selectionAnchor = -1;
+  let expandedSelection;
   let freeSpace;
   let folderSize;
   let sizePending = false;
@@ -258,13 +259,15 @@ function createPane(index) {
         updateCommands();
       }
     },
-    clearSelection() {
-      if (!marked.size) return;
-      for (const row of marked) entryRows[row]?.setAttribute("aria-pressed", "false");
-      marked.clear();
-      selected = selectionAnchor = -1;
+    select: selectExpandedEntry,
+    preview(entry, parts, button) {
+      const selection = selectExpandedEntry(entry, parts, button);
+      if (selection) openFullFilePreview(selection);
+    },
+    collapse(branch) {
+      if (!expandedSelection || !branch.contains(expandedSelection.button)) return;
+      clearExpandedSelection();
       updateBrowseContent();
-      updateFileView();
       updateCommands();
     },
   });
@@ -326,18 +329,24 @@ function createPane(index) {
   }
 
   function updateCount() {
+    const expandedEntry = expandedSelection?.entry;
     const size = [...marked].reduce((sum, index) => {
       const entry = snapshot.entries[index];
       return sum + (entry.hasInfo && !entry.directory ? entry.size : 0);
-    }, 0);
+    }, expandedEntry?.hasInfo && !expandedEntry.directory ? expandedEntry.size : 0);
+    const selectedCount = marked.size + Number(Boolean(expandedEntry));
     const total = size + (folderSize ?? 0);
     const sizeLabel = sizePending ? " · 正在计算大小…" : total || folderSize !== undefined ? ` · ${formatSize(total)}` : "";
     const capacity = freeSpace === undefined ? "" : ` · ${formatSize(freeSpace)} 可用`;
-    count.textContent = `${snapshot.entries.length} 项${marked.size ? ` · 已选 ${marked.size} 项` : ""}${sizeLabel}${capacity}`;
+    count.textContent = `${snapshot.entries.length} 项${selectedCount ? ` · 已选 ${selectedCount} 项` : ""}${sizeLabel}${capacity}`;
   }
 
   function previewRow() {
     return marked.has(selected) ? selected : marked.values().next().value ?? -1;
+  }
+
+  function currentPreviewSelection() {
+    return expandedSelection ?? filePreviewSelection(index, snapshot, previewRow());
   }
 
   function showInspector() {
@@ -347,7 +356,7 @@ function createPane(index) {
   }
 
   function updateBrowseContent() {
-    preview.update(browsePreferences.preview === "pane" && showInspector(), index, snapshot, previewRow());
+    preview.update(browsePreferences.preview === "pane" && showInspector(), currentPreviewSelection());
     if (!snapshot || element.hidden) return;
     const ticket = ++sizeGeneration;
     const api = window.go.main.Browser;
@@ -386,7 +395,7 @@ function createPane(index) {
 
   function updateFileView() {
     fileView.update(snapshot && display ? { ...snapshot, viewMode: display.view } : snapshot, selected, search.active());
-    preview.update(browsePreferences.preview === "pane" && showInspector(), index, snapshot, previewRow());
+    preview.update(browsePreferences.preview === "pane" && showInspector(), currentPreviewSelection());
   }
 
   function observeNativeIcons() {
@@ -467,6 +476,7 @@ function createPane(index) {
 
   function setSnapshot(next) {
     const listingTicket = ++listingVersion;
+    clearExpandedSelection();
     const previous = snapshot;
     const samePath = snapshot?.path === next.path && snapshot.tabId === next.tabId;
     if (!samePath || snapshot.showHidden !== next.showHidden) directoryTree.clear();
@@ -651,7 +661,27 @@ function createPane(index) {
     }
   }
 
+  function clearExpandedSelection() {
+    expandedSelection?.button.setAttribute("aria-pressed", "false");
+    expandedSelection = undefined;
+  }
+
+  function selectExpandedEntry(entry, parts, button) {
+    if (!snapshot || element.hidden || layoutBusy) return;
+    activate();
+    clearExpandedSelection();
+    for (const row of marked) entryRows[row]?.setAttribute("aria-pressed", "false");
+    marked.clear();
+    selected = selectionAnchor = -1;
+    button.setAttribute("aria-pressed", "true");
+    expandedSelection = { pane: index, snapshot, row: -1, entry, parts, button };
+    updateBrowseContent();
+    updateCommands();
+    return expandedSelection;
+  }
+
   function selectRow(row, mode = "single") {
+    clearExpandedSelection();
     const index = Number(row.dataset.index);
     const before = new Set(marked);
     if (mode === "range") {
@@ -786,7 +816,7 @@ function createPane(index) {
     if (event.code === "Space" && document.documentElement.dataset.platform === "darwin") {
       event.preventDefault();
       if (!event.repeat) {
-        previewSelectedItem(index, snapshot, Number(row.dataset.index)).catch(onError);
+        previewSelectedItem(filePreviewSelection(index, snapshot, Number(row.dataset.index))).catch(onError);
       }
       return;
     }
@@ -836,7 +866,7 @@ function createPane(index) {
       const row = ensureRow(selected >= 0 ? selected : entryOrder[0]);
       if (row) selectRow(row, mode);
     },
-    getState: () => ({ snapshot, selected, previewRow: previewRow(), showInspector: showInspector(), view: display?.view ?? snapshot?.viewMode ?? "list",
+    getState: () => ({ snapshot, selected, previewSelection: currentPreviewSelection(), showInspector: showInspector(), view: display?.view ?? snapshot?.viewMode ?? "list",
       rows: entryOrder.filter(index => marked.has(index)), busy, searching: search.active() }),
   };
 }

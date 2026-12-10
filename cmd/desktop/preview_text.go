@@ -24,8 +24,8 @@ type extractedPreviewText struct {
 	Truncated bool   `json:"truncated"`
 }
 
-func (b *Browser) ExtractPreviewText(pane int, revision uint64, row int, position float64) (extractedPreviewText, error) {
-	path, info, err := b.workspace.SelectedPath(pane, revision, row)
+func (b *Browser) ExtractPreviewText(pane int, revision uint64, row int, position float64, parts []string) (extractedPreviewText, error) {
+	path, info, err := b.previewItemPath(pane, revision, row, parts)
 	if err != nil || !info.Mode().IsRegular() {
 		return extractedPreviewText{}, err
 	}

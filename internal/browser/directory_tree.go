@@ -33,24 +33,24 @@ func (w *Workspace) ExpandedDirectory(index int, revision uint64, parts []string
 		func(name string) (os.FileInfo, error) { return root.Lstat(filepath.Join(relative, name)) })
 }
 
-func (w *Workspace) ExpandedEntryPath(index int, revision uint64, parts []string) (string, bool, error) {
+func (w *Workspace) ExpandedEntryPath(index int, revision uint64, parts []string) (string, os.FileInfo, error) {
 	view, err := w.searchSnapshot(index, revision)
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	root, err := os.OpenRoot(view.Path)
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	defer root.Close()
 	path, info, err := treeEntry(root, view, parts)
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	if !info.IsDir() && !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-		return "", false, errors.New("无法打开此类项目")
+		return "", nil, errors.New("无法打开此类项目")
 	}
-	return filepath.Join(view.Path, path), info.IsDir(), nil
+	return filepath.Join(view.Path, path), info, nil
 }
 
 func treeEntry(root *os.Root, view Snapshot, parts []string) (string, os.FileInfo, error) {

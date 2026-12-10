@@ -1,6 +1,6 @@
 "use strict";
 
-function createDirectoryTree(pane, { read, open, clearSelection }) {
+function createDirectoryTree(pane, { read, open, select, preview, collapse }) {
   const expanded = new Set();
   let nextID = 0;
 
@@ -60,14 +60,21 @@ function createDirectoryTree(pane, { read, open, clearSelection }) {
             childButton.className = "directory-tree-entry entry-name";
             childButton.type = "button";
             childButton.title = entry.name;
+            childButton.setAttribute("aria-pressed", "false");
             childIcon.className = `entry-icon ${fileKind(entry.name, entry.directory)}`;
             childIcon.classList.toggle("link", entry.symlink);
             childIcon.setAttribute("aria-hidden", "true");
             childName.textContent = entry.name;
             childButton.append(childIcon, childName);
             childButton.addEventListener("click", event => {
-              clearSelection();
-              if (event.detail === 0 && current()) open(revision, childParts);
+              if (!current()) return;
+              select(entry, childParts, childButton);
+              if (event.detail === 0) open(revision, childParts);
+            });
+            childButton.addEventListener("keydown", event => {
+              if (event.code !== "Space" || event.metaKey || event.ctrlKey || event.altKey || entry.directory || entry.symlink) return;
+              event.preventDefault();
+              if (!event.repeat && current()) preview(entry, childParts, childButton);
             });
             childButton.addEventListener("dblclick", () => { if (current()) open(revision, childParts); });
             child.append(childButton);
@@ -99,6 +106,7 @@ function createDirectoryTree(pane, { read, open, clearSelection }) {
       if (expanded.has(key)) {
         expanded.delete(key);
         request++;
+        collapse(branch);
       } else {
         expanded.add(key);
       }

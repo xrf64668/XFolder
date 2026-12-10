@@ -6,14 +6,14 @@ function isArchiveEntry(entry) {
   return entry?.hasInfo && !entry.directory && !entry.symlink && archiveSuffix.test(entry.name);
 }
 
-async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback, openMembers } = {}) {
-  const { name } = snapshot.entries[index];
+async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback, openMembers, parts = [] } = {}) {
+  const name = parts.at(-1) ?? snapshot.entries[index].name;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.textContent = "正在读取归档…";
   container.replaceChildren(status);
   try {
-    const items = await window.go.main.Browser.PreviewArchive(pane, snapshot.revision, index);
+    const items = await window.go.main.Browser.PreviewArchive(pane, snapshot.revision, index, parts);
     if (!current()) return;
     const list = document.createElement("ul");
     list.setAttribute("aria-label", `${name} 内容`);
@@ -46,6 +46,7 @@ async function renderArchiveMembers(container, pane, snapshot, index, current, {
       status.textContent = String(error?.message ?? error);
     }
   }
+  if (parts.length) return;
   const browse = document.createElement("button");
   browse.type = "button";
   browse.textContent = "浏览及解压…";

@@ -78,7 +78,7 @@ func (b *Browser) ListArchive(pane int, revision uint64, row int, password, pres
 	return items, err
 }
 
-func (b *Browser) PreviewArchive(pane int, revision uint64, row int) ([]fileops.ArchiveItem, error) {
+func (b *Browser) PreviewArchive(pane int, revision uint64, row int, parts []string) ([]fileops.ArchiveItem, error) {
 	if pane < 0 || pane >= len(b.archivePreviews) {
 		return nil, errors.New("invalid archive preview pane")
 	}
@@ -98,11 +98,11 @@ func (b *Browser) PreviewArchive(pane int, revision uint64, row int) ([]fileops.
 		}
 		b.mu.Unlock()
 	}()
-	source, err := b.archiveSource(pane, revision, row)
+	path, info, err := b.previewItemPath(pane, revision, row, parts)
 	if err != nil {
 		return nil, err
 	}
-	return fileops.ListArchive(ctx, source)
+	return fileops.ListArchive(ctx, fileops.LocalItem{Path: path, Info: info})
 }
 
 func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string, items []string, password, preset string, recoverSource bool) (ArchiveResult, error) {

@@ -6,7 +6,7 @@ function createDesktopView(element, index, navigate, reveal, onError, changeView
   const parent = element.querySelector(".column-parent");
   const children = element.querySelector(".column-children");
   const gallery = element.querySelector(".gallery-preview");
-  const galleryPreview = createFilePreview(gallery, true);
+  const galleryPreview = createFilePreview(gallery);
   let sequence = 0;
   let currentMode = "list";
 
@@ -42,7 +42,7 @@ function createDesktopView(element, index, navigate, reveal, onError, changeView
     const ticket = ++sequence;
     listing.dataset.view = next;
     parent.hidden = children.hidden = next !== "columns";
-    galleryPreview.update(next === "gallery", index, view, row);
+    galleryPreview.update(next === "gallery", filePreviewSelection(index, view, row), true);
     if (next === "columns") {
       if (previous !== "columns") setColumn(parent, "上级目录", [], () => {});
       setColumn(children, "子目录", [], () => {});

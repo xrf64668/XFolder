@@ -98,11 +98,11 @@ func (b *Browser) ExpandedDirectory(pane int, revision uint64, parts []string) (
 }
 
 func (b *Browser) OpenExpandedEntry(pane int, revision uint64, parts []string) (*browser.Snapshot, error) {
-	path, directory, err := b.workspace.ExpandedEntryPath(pane, revision, parts)
+	path, info, err := b.workspace.ExpandedEntryPath(pane, revision, parts)
 	if err != nil {
 		return nil, err
 	}
-	if !directory {
+	if !info.IsDir() {
 		return nil, b.openRecentTrackedFile(path)
 	}
 	view, err := b.workspace.Navigate(pane, browser.GoTo, path)

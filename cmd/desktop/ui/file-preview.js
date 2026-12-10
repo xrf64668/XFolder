@@ -68,17 +68,21 @@ function renderHexPreview(artwork, first, api, current) {
   show(first);
 }
 
-async function renderFilePreview(artwork, { pane, snapshot, row }, current, { page, onContent, openMembers } = {}) {
-  const entry = snapshot.entries[row];
+function filePreviewSelection(pane, snapshot, row) {
+  const entry = snapshot?.entries[row];
+  if (entry) return { pane, snapshot, row, entry, parts: [] };
+}
+
+async function renderFilePreview(artwork, { pane, snapshot, row, entry, parts }, current, { page, forceHex = false, onContent, openMembers } = {}) {
   const api = window.go.main.Browser;
-  const preview = (offset = "") => api.PreviewFile(pane, snapshot.revision, row, offset);
+  const preview = (offset = "") => api.PreviewFile(pane, snapshot.revision, row, offset, parts);
   artwork.classList.remove("hex-preview");
   delete artwork.dataset.previewKind;
   artwork.replaceChildren(previewElement("p", "正在加载…"));
 
   async function load(hex = false) {
     try {
-      const data = await (page === undefined || hex ? preview(hex ? "0" : "") : api.PreviewFullFile(pane, snapshot.revision, row, page));
+      const data = await (page === undefined || hex ? preview(hex ? "0" : "") : api.PreviewFullFile(pane, snapshot.revision, row, page, parts));
       if (!current()) return;
       artwork.dataset.previewKind = data.kind;
       if (data.kind === "image" || data.kind === "native") {
@@ -100,41 +104,45 @@ async function renderFilePreview(artwork, { pane, snapshot, row }, current, { pa
         if (data.truncated) artwork.append(previewElement("small", "仅显示文件开头"));
       } else if (data.kind === "hex") {
         renderHexPreview(artwork, data, preview, current);
+      } else if (!hex) {
+        return load(true);
       } else {
         artwork.replaceChildren(previewElement("p", "无法读取此项目的内容"));
       }
       onContent?.(data.pages ?? 0);
     } catch (error) {
       if (!current()) return;
+      if (!hex) return load(true);
         artwork.replaceChildren(previewElement("p", String(error?.message ?? error)));
         delete artwork.dataset.previewKind;
       onContent?.(0);
     }
   }
 
-  if (isArchiveEntry(entry)) {
+  if (!forceHex && isArchiveEntry(entry)) {
     await renderArchiveMembers(artwork, pane, snapshot, row, current, {
       limit: page === undefined ? 80 : 300,
       fallback: () => load(true),
       openMembers,
+      parts,
     });
     if (current() && !artwork.dataset.previewKind) {
       artwork.dataset.previewKind = "archive";
       onContent?.(0);
     }
   } else {
-    await load();
+    await load(forceHex);
   }
 }
 
-function createFilePreview(container, gallery = false) {
+function createFilePreview(container) {
   let generation = 0;
   let last;
   return {
-    update(show, pane, snapshot, row, keepEmpty = false) {
-      const entry = snapshot?.entries[row];
-      show = show && (gallery || keepEmpty || Boolean(entry));
-      const key = show ? entry ? `${pane}:${snapshot?.revision}:${row}` : "empty" : "";
+    update(show, selection, keepEmpty = false) {
+      const entry = selection?.entry;
+      show = show && (keepEmpty || Boolean(entry));
+      const key = show ? selection ? JSON.stringify([selection.pane, selection.snapshot.revision, selection.row, selection.parts]) : "empty" : "";
       if (key === last) return;
       last = key;
       const ticket = ++generation;
@@ -165,7 +173,6 @@ function createFilePreview(container, gallery = false) {
         return;
       }
 
-      const selection = { pane, snapshot, row };
       const actions = document.createElement("div");
       actions.className = "inspector-actions";
       actions.append(previewButton("完整预览", () => openFullFilePreview(selection)));
@@ -183,6 +190,7 @@ function bindFullFilePreview(dialog) {
   const zoomIn = dialog.querySelector("[data-preview-zoom-in]");
   const fit = dialog.querySelector("[data-preview-zoom-fit]");
   const scaleLabel = dialog.querySelector("[data-preview-scale]");
+  const hex = dialog.querySelector("[data-preview-hex]");
   const system = dialog.querySelector("[data-preview-system]");
   const extract = dialog.querySelector("[data-preview-extract]");
   const copy = dialog.querySelector("[data-preview-copy]");
@@ -202,6 +210,7 @@ function bindFullFilePreview(dialog) {
   let totalPages = 0;
   let page = 0;
   let zoom = fitLevel;
+  let forceHex = false;
 
   function report(message, error = false) {
     status.textContent = message;
@@ -264,8 +273,10 @@ function bindFullFilePreview(dialog) {
     const ticket = ++request;
     const current = () => dialog.open && ticket === request;
     previous.disabled = next.disabled = true;
+    extract.disabled = false;
     renderFilePreview(artwork, session, current, {
       page,
+      forceHex,
       onContent(count) {
         totalPages = count;
         pages.hidden = count < 2;
@@ -286,34 +297,41 @@ function bindFullFilePreview(dialog) {
   }
   previous.addEventListener("click", () => loadPage(page - 1));
   next.addEventListener("click", () => loadPage(page + 1));
+  hex.addEventListener("click", () => {
+    forceHex = !forceHex;
+    hex.setAttribute("aria-pressed", String(forceHex));
+    textPanel.hidden = true;
+    report("");
+    loadPage(page);
+  });
   system.addEventListener("click", () => {
-    const { pane, snapshot, row } = session;
-    api().QuickLook(pane, snapshot.revision, row).catch(error => report(String(error?.message ?? error), true));
+    const { pane, snapshot, row, parts } = session;
+    api().QuickLook(pane, snapshot.revision, row, parts).catch(error => report(String(error?.message ?? error), true));
   });
   dialog.querySelector("[data-preview-hide-text]").addEventListener("click", () => {
     textPanel.hidden = true;
     extract.focus();
   });
   extract.addEventListener("click", async () => {
-    const active = session;
-    const { pane, snapshot, row } = active;
+    const ticket = request;
+    const current = () => dialog.open && ticket === request;
+    const { pane, snapshot, row, parts } = session;
     report("正在提取文字…");
     extract.disabled = true;
     try {
       let result;
       const kind = artwork.dataset.previewKind;
-      if (kind === "archive") {
-        const items = await api().PreviewArchive(pane, snapshot.revision, row);
+      if (kind === "hex") {
+        result = { text: artwork.querySelector("pre")?.textContent, source: "当前十六进制页" };
+      } else if (kind === "archive") {
+        const items = await api().PreviewArchive(pane, snapshot.revision, row, parts);
         const names = (items ?? []).slice(0, 10000).map(item => item.name + (item.directory ? "/" : ""));
         result = { text: names.join("\n"), source: "归档目录", truncated: items?.length > names.length };
       } else {
         const position = artwork.querySelector("video")?.currentTime ?? -1;
-        result = await api().ExtractPreviewText(pane, snapshot.revision, row, position);
-        if (!result.text && kind === "hex") {
-          result = { text: artwork.querySelector(".hex-preview pre, pre")?.textContent, source: "当前十六进制页" };
-        }
+        result = await api().ExtractPreviewText(pane, snapshot.revision, row, position, parts);
       }
-      if (!dialog.open || session !== active) return;
+      if (!current()) return;
       if (!result.text?.trim()) {
         report("没有找到可提取的文字。");
         return;
@@ -325,9 +343,9 @@ function bindFullFilePreview(dialog) {
       report("");
       textArea.focus();
     } catch (error) {
-      if (dialog.open && session === active) report(String(error?.message ?? error), true);
+      if (current()) report(String(error?.message ?? error), true);
     } finally {
-      if (session === active) extract.disabled = false;
+      if (current()) extract.disabled = false;
     }
   });
   copy.addEventListener("click", async () => {
@@ -349,13 +367,15 @@ function bindFullFilePreview(dialog) {
   return selection => {
     if (document.querySelector("dialog[open]:not(#servers[data-docked='true'])")) return;
     session = selection;
-    const { name } = selection.snapshot.entries[selection.row];
+    const { name } = selection.entry;
     title.textContent = title.title = name;
     system.hidden = document.documentElement.dataset.platform !== "darwin";
     textPanel.hidden = pages.hidden = true;
     textArea.value = "";
     extract.disabled = false;
     zoom = fitLevel;
+    forceHex = false;
+    hex.setAttribute("aria-pressed", "false");
     report("");
     dialog.showModal();
     loadPage(0);
@@ -365,14 +385,14 @@ function bindFullFilePreview(dialog) {
 
 const openFullFilePreview = bindFullFilePreview(document.querySelector("#full-file-preview"));
 
-async function previewSelectedItem(pane, snapshot, row) {
-  const entry = snapshot?.entries[row];
-  if (!entry) return;
+async function previewSelectedItem(selection) {
+  if (!selection) return;
+  const { entry, pane, snapshot, row, parts } = selection;
   if (entry.directory || entry.symlink) {
-    await window.go.main.Browser.QuickLook(pane, snapshot.revision, row);
+    await window.go.main.Browser.QuickLook(pane, snapshot.revision, row, parts);
     return;
   }
-  openFullFilePreview({ pane, snapshot, row });
+  openFullFilePreview(selection);
 }
 
 function bindFileHashes(dialog) {

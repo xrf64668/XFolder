@@ -32,9 +32,16 @@ type desktopFilePreview struct {
 	Pages     int    `json:"pages,omitempty"`
 }
 
+func (b *Browser) previewItemPath(pane int, revision uint64, row int, parts []string) (string, os.FileInfo, error) {
+	if len(parts) != 0 {
+		return b.workspace.ExpandedEntryPath(pane, revision, parts)
+	}
+	return b.workspace.SelectedPath(pane, revision, row)
+}
+
 // An empty offset selects the best available preview. An explicit offset requests a hex page.
-func (b *Browser) PreviewFile(pane int, revision uint64, row int, offset string) (desktopFilePreview, error) {
-	path, info, err := b.workspace.SelectedPath(pane, revision, row)
+func (b *Browser) PreviewFile(pane int, revision uint64, row int, offset string, parts []string) (desktopFilePreview, error) {
+	path, info, err := b.previewItemPath(pane, revision, row, parts)
 	if err != nil {
 		return desktopFilePreview{}, err
 	}
@@ -44,8 +51,8 @@ func (b *Browser) PreviewFile(pane int, revision uint64, row int, offset string)
 	return previewFileAt(path, info, offset, false)
 }
 
-func (b *Browser) PreviewFullFile(pane int, revision uint64, row, page int) (desktopFilePreview, error) {
-	path, info, err := b.workspace.SelectedPath(pane, revision, row)
+func (b *Browser) PreviewFullFile(pane int, revision uint64, row, page int, parts []string) (desktopFilePreview, error) {
+	path, info, err := b.previewItemPath(pane, revision, row, parts)
 	if err != nil || !info.Mode().IsRegular() {
 		return desktopFilePreview{}, err
 	}
@@ -288,8 +295,8 @@ func (b *Browser) openRecentTrackedFile(path string) error {
 	return b.workspace.RecordOpenedFile(path)
 }
 
-func (b *Browser) QuickLook(pane int, revision uint64, row int) error {
-	path, _, err := b.workspace.SelectedPath(pane, revision, row)
+func (b *Browser) QuickLook(pane int, revision uint64, row int, parts []string) error {
+	path, _, err := b.previewItemPath(pane, revision, row, parts)
 	if err != nil {
 		return err
 	}

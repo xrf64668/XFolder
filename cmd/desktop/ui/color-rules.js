@@ -70,6 +70,7 @@ function fileColorsFor(entry, kind, preferences, details) {
 function bindColorRules(dialog, updated) {
   const form = dialog.querySelector("form");
   const fields = form.querySelector(".file-color-fields");
+  const advanced = fields.querySelector(".color-advanced");
   const rules = form.elements.rule;
   const status = form.querySelector("[role=status]");
   const save = form.querySelector("button[type=submit]");
@@ -88,6 +89,7 @@ function bindColorRules(dialog, updated) {
     for (const control of fields.querySelectorAll("[name]")) {
       control.value = item?.[control.name] || "";
     }
+    advanced.open = [...advanced.querySelectorAll("input")].some(control => control.value !== "");
     form.querySelector("[data-color-remove]").disabled = !item;
     rules.replaceChildren(new Option("新规则", "-1"), ...draft.rules.map((rule, position) => new Option(rule.name, String(position))));
     rules.value = String(index);

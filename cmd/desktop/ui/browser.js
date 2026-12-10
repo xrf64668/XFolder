@@ -64,6 +64,7 @@ let browseOverridesPending = Promise.resolve();
 let savedWorkspaceNames = [];
 let folderDisplays = new Map();
 let draggedEntry;
+let fileDragSequence = 0;
 let sidebarBookmarks;
 const sidebarRename = document.querySelector("#sidebar-rename");
 const rightSidebar = document.querySelector("#right-sidebar");
@@ -235,6 +236,38 @@ function createPane(index) {
   }
 
   const onError = error => status(String(error?.message ?? error), true);
+  const directoryTree = createDirectoryTree(index, {
+    read: (revision, parts) => window.go.main.Browser.ExpandedDirectory(index, revision, parts),
+    async open(revision, parts) {
+      if (busy || layoutBusy || element.hidden) return;
+      activate();
+      busy = true;
+      updateCommands();
+      try {
+        const next = await window.go.main.Browser.OpenExpandedEntry(index, revision, parts);
+        if (next) {
+          setSnapshot(next);
+          showStateError(next.stateError);
+          focusListing();
+        }
+        if (browsePreferences.trackRecentFiles || browsePreferences.trackRecentFolders) refreshRecents();
+      } catch (error) {
+        onError(error);
+      } finally {
+        busy = false;
+        updateCommands();
+      }
+    },
+    clearSelection() {
+      if (!marked.size) return;
+      for (const row of marked) entryRows[row]?.setAttribute("aria-pressed", "false");
+      marked.clear();
+      selected = selectionAnchor = -1;
+      updateBrowseContent();
+      updateFileView();
+      updateCommands();
+    },
+  });
   const address = createPaneAddress(element, index, navigate, {
     bookmarks: () => openLibrary("bookmarks"),
     items: () => commandButtons.map(button => ({
@@ -436,6 +469,7 @@ function createPane(index) {
     const listingTicket = ++listingVersion;
     const previous = snapshot;
     const samePath = snapshot?.path === next.path && snapshot.tabId === next.tabId;
+    if (!samePath || snapshot.showHidden !== next.showHidden) directoryTree.clear();
     const name = samePath ? snapshot.entries[selected]?.name : null;
     const markedNames = new Set(samePath ? [...marked].map(index => snapshot.entries[index].name) : []);
     const anchorName = samePath ? snapshot.entries[selectionAnchor]?.name : null;
@@ -516,6 +550,8 @@ function createPane(index) {
         item.append(row);
         if (!snapshot.missingPath && isArchiveEntry(entry)) {
           attachArchiveDisclosure(item, paneIndex, snapshot, index);
+        } else if (!snapshot.missingPath && entry.directory && !entry.symlink && (display?.view || snapshot.viewMode || "list") === "list") {
+          directoryTree.attach(item, [entry.name], snapshot.revision, () => listingVersion === listingTicket);
         }
         rows.append(item);
         buttons.push(row);
@@ -696,7 +732,7 @@ function createPane(index) {
     if (row) enterRow(row);
   });
   listing.addEventListener("dblclick", event => {
-    if (browsePreferences.doubleClickParent && !event.target.closest("button, a, input, select, textarea, .columns, .archive-inline")) {
+    if (browsePreferences.doubleClickParent && !event.target.closest("button, a, input, select, textarea, .columns, .archive-inline, .directory-branch")) {
       navigate("parent", "", true);
     }
   });
@@ -706,7 +742,25 @@ function createPane(index) {
     const entry = snapshot.entries[Number(row.dataset.index)];
     const rowIndex = Number(row.dataset.index);
     const rows = marked.has(rowIndex) ? entryOrder.filter(index => marked.has(index)) : [rowIndex];
-    draggedEntry = { pane: index, revision: snapshot.revision, row: rowIndex, rows, directory: rows.length === 1 && entry.directory };
+    const source = { pane: index, revision: snapshot.revision, row: rowIndex, rows, directory: rows.length === 1 && entry.directory };
+    draggedEntry = source;
+    if (event.isTrusted && rows.length <= 4096 && document.documentElement.dataset.platform === "darwin") {
+      event.preventDefault();
+      const root = snapshot.path.replace(/\/$/, "");
+      source.native = true;
+      source.sequence = ++fileDragSequence;
+      source.paths = rows.map(row => `${root}/${snapshot.entries[row].name}`);
+      window.go.main.Browser.StartFileDrag(index, snapshot.revision, rows, source.sequence).then(started => {
+        if (!started && draggedEntry === source) {
+          finishFileDrag();
+          status("拖放未启动，请重新拖动文件。", true);
+        }
+      }).catch(error => {
+        if (draggedEntry === source) finishFileDrag();
+        onError(error);
+      });
+      return;
+    }
     event.dataTransfer.effectAllowed = "copyMove";
     event.dataTransfer.setData("application/x-xfolder-entry", "entry");
   });
@@ -788,6 +842,16 @@ function createPane(index) {
 }
 
 panes.push(...Array.from({ length: 4 }, (_, index) => createPane(index)));
+const paneDividers = bindPaneDividers(paneGrid, {
+  blocked: () => layoutBusy || paneNavigationBusy() || Boolean(document.querySelector("dialog[open]:not(#servers[data-docked='true'])")),
+  async save(layout, tracks) {
+    try {
+      showStateError(await window.go.main.Browser.SavePaneTracks(layout, tracks));
+    } catch (error) {
+      panes[activePane].status(String(error?.message ?? error), true);
+    }
+  },
+});
 updateCommands();
 
 const dialog = document.querySelector("#file-operation");
@@ -1064,6 +1128,7 @@ function applyWorkspaceView(view) {
   activePane = view.activePane;
   paneGrid.dataset.layout = layoutChooser.value = view.layout;
   panes.forEach((pane, index) => pane.present(paneNames[index]));
+  paneDividers.update(view.paneTracks);
   view.panes.forEach((snapshot, index) => panes[index].setSnapshot(snapshot));
   panes[activePane].activate(false);
   restoreSidebar(view.sidebar);
@@ -1267,7 +1332,7 @@ async function callLibrary(action, value = "") {
   librarySave.disabled = true;
   setLibraryFeedback("");
   try {
-    await Promise.all([focusPending, sidebarPending]);
+    await Promise.all([focusPending, sidebarPending, paneDividers.settled()]);
     const view = await window.go.main.Browser.Library(action, activePane, value);
     const opens = action === "bookmark-open" || action === "workspace-restore";
     if (opens) applyLibraryView(view);
@@ -1357,7 +1422,7 @@ libraryDialog.querySelector(".workspace-library-actions").addEventListener("clic
   if (!button.dataset.workspaceWindow) return;
   libraryBusy = true;
   try {
-    await Promise.all([focusPending, sidebarPending]);
+    await Promise.all([focusPending, sidebarPending, paneDividers.settled()]);
     await window.go.main.Browser.OpenWorkspaceWindow(button.dataset.workspaceWindow === "clone");
     libraryDialog.close();
   } catch (error) {
@@ -1691,7 +1756,7 @@ async function changeWorkspace(run) {
   layoutBusy = true;
   updateCommands();
   try {
-    await Promise.all([focusPending, sidebarPending]);
+    await Promise.all([focusPending, sidebarPending, paneDividers.settled()]);
     const view = await run();
     applyWorkspaceView(view);
     if (browsePreferences.trackRecentFolders) refreshRecents();
@@ -1878,12 +1943,34 @@ function showDropIndicator(next) {
   dropIndicator?.setAttribute("data-drop-active", "");
 }
 
+function finishFileDrag() {
+  draggedEntry = undefined;
+  dismissFloatingShelf();
+  showDropIndicator(null);
+}
+
+function handleLocalFileDrop(targetNode, source, move) {
+  if (shelfDropTarget(targetNode)) {
+    addToShelf(source);
+    return;
+  }
+  const target = dropDestination(targetNode, source);
+  if (!target) return;
+  if (target.path) {
+    openOperation(source.pane, move ? "move" : "copy", { drop: { pane: target.pane, path: target.path }, dragged: source });
+  } else {
+    panes[target.pane].openAddressDrop(source);
+  }
+}
+
 document.addEventListener("dragover", event => {
   const types = event.dataTransfer.types;
-  const source = types.includes("application/x-xfolder-entry") ? draggedEntry : null;
+  const source = types.includes("application/x-xfolder-entry") ||
+    (draggedEntry?.native && (types.includes("Files") || types.includes("text/uri-list"))) ? draggedEntry : null;
   const externalFiles = types.includes("Files") ||
     (document.documentElement.dataset.platform === "linux" && types.includes("text/uri-list"));
   if (!source && !externalFiles) return;
+  if (source?.native) source.move = event.shiftKey;
   detectShelfShake(event);
   const shelfTarget = shelfDropTarget(event.target);
   if (shelfTarget) {
@@ -1902,32 +1989,32 @@ document.addEventListener("dragleave", event => {
   if (dropIndicator && !dropIndicator.contains(event.relatedTarget)) showDropIndicator(null);
 });
 document.addEventListener("dragend", () => {
-  draggedEntry = undefined;
+  if (!draggedEntry?.native) finishFileDrag();
+});
+window.runtime.EventsOn("xfolder:file-drag-ended", sequence => {
+  if (draggedEntry?.sequence !== sequence) return;
   dismissFloatingShelf();
   showDropIndicator(null);
+  setTimeout(() => { if (draggedEntry?.sequence === sequence) finishFileDrag(); }, 700);
 });
 document.addEventListener("drop", event => {
   showDropIndicator(null);
   event.preventDefault();
   if (!draggedEntry || !event.dataTransfer.types.includes("application/x-xfolder-entry")) return;
-  const stashing = event.target.closest(shelfDropSelector);
+  handleLocalFileDrop(event.target, draggedEntry, event.shiftKey);
   dismissFloatingShelf();
-  if (stashing) {
-    addToShelf(draggedEntry);
-    return;
-  }
-  const target = dropDestination(event.target, draggedEntry);
-  if (!target) return;
-  if (target.path) {
-    openOperation(draggedEntry.pane, event.shiftKey ? "move" : "copy", { drop: { pane: target.pane, path: target.path }, dragged: draggedEntry });
-  } else {
-    panes[target.pane].openAddressDrop(draggedEntry);
-  }
 });
 window.runtime.OnFileDrop((x, y, paths) => {
   showDropIndicator(null);
   if (!paths.length) return;
   const node = document.elementFromPoint(x, y);
+  if (draggedEntry?.native && paths.join("\n").normalize("NFC") === draggedEntry.paths.join("\n").normalize("NFC")) {
+    if (node?.closest("#servers[data-docked='true'] [data-server-remote-drop]")) return;
+    const source = draggedEntry;
+    handleLocalFileDrop(node, source, source.move);
+    finishFileDrag();
+    return;
+  }
   if (shelfDropTarget(node)) {
     dismissFloatingShelf();
     addToShelf({}, paths, true);

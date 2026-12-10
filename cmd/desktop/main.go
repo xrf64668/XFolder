@@ -93,12 +93,32 @@ func (b *Browser) Columns(pane int, revision uint64, row int) (browser.ColumnVie
 	return b.workspace.Columns(pane, revision, row)
 }
 
+func (b *Browser) ExpandedDirectory(pane int, revision uint64, parts []string) ([]browser.Entry, error) {
+	return b.workspace.ExpandedDirectory(pane, revision, parts)
+}
+
+func (b *Browser) OpenExpandedEntry(pane int, revision uint64, parts []string) (*browser.Snapshot, error) {
+	path, directory, err := b.workspace.ExpandedEntryPath(pane, revision, parts)
+	if err != nil {
+		return nil, err
+	}
+	if !directory {
+		return nil, b.openRecentTrackedFile(path)
+	}
+	view, err := b.workspace.Navigate(pane, browser.GoTo, path)
+	return &view, err
+}
+
 func (b *Browser) Navigate(pane int, action string, value string) (browser.Snapshot, error) {
 	return b.workspace.Navigate(pane, browser.Action(action), value)
 }
 
 func (b *Browser) SetLayout(layout string) (browser.WorkspaceView, error) {
 	return b.workspace.SetLayout(browser.Layout(layout))
+}
+
+func (b *Browser) SavePaneTracks(layout string, tracks browser.PaneTracks) (string, error) {
+	return b.workspace.SavePaneTracks(browser.Layout(layout), tracks)
 }
 
 func (b *Browser) SwapPanes(source, target int, sourceRevision, targetRevision uint64) (browser.WorkspaceView, error) {
@@ -409,6 +429,7 @@ func run(args []string) error {
 		OnStartup: func(ctx context.Context) {
 			app.ctx = ctx
 			activeDesktop.Store(app)
+			installNativeFileDrag()
 			if secondary {
 				return
 			}

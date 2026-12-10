@@ -2,8 +2,10 @@ package browser
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const MaxPanes = 4
@@ -36,6 +38,86 @@ type WorkspaceView struct {
 	ActivePane int        `json:"activePane"`
 	StateError string     `json:"stateError"`
 	Sidebar    *bool      `json:"sidebar"`
+	PaneTracks PaneTracks `json:"paneTracks"`
+}
+
+type PaneTracks struct {
+	Rows    []float64 `json:"rows,omitempty"`
+	Columns []float64 `json:"columns,omitempty"`
+}
+
+func copyPaneTracks(saved map[Layout]PaneTracks) map[Layout]PaneTracks {
+	if len(saved) == 0 {
+		return nil
+	}
+	tracks := make(map[Layout]PaneTracks)
+	for layout, value := range saved {
+		if normalized, ok := normalizedPaneTracks(layout, value); ok {
+			tracks[layout] = normalized
+		}
+	}
+	return tracks
+}
+
+func normalizedPaneTracks(layout Layout, tracks PaneTracks) (PaneTracks, bool) {
+	var rows, columns int
+	switch layout {
+	case Automatic, "left-split", "right-split", "top-split", "bottom-split", "grid":
+		rows, columns = 2, 2
+	case "two-rows", "three-rows", "four-rows":
+		rows = layout.paneCount()
+	case "two-columns", "three-columns", "four-columns":
+		columns = layout.paneCount()
+	case "single":
+	default:
+		return PaneTracks{}, false
+	}
+	rowWeights, rowsOK := normalizedWeights(tracks.Rows, rows)
+	columnWeights, columnsOK := normalizedWeights(tracks.Columns, columns)
+	return PaneTracks{Rows: rowWeights, Columns: columnWeights}, rowsOK && columnsOK
+}
+
+func normalizedWeights(values []float64, count int) ([]float64, bool) {
+	if len(values) == 0 {
+		return nil, true
+	}
+	if count == 0 || len(values) != count {
+		return nil, false
+	}
+	var total float64
+	for _, value := range values {
+		if math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 || value > 1000 {
+			return nil, false
+		}
+		total += value
+	}
+	weights := slices.Clone(values)
+	for index := range weights {
+		weights[index] /= total
+	}
+	return weights, true
+}
+
+func (w *Workspace) SavePaneTracks(layout Layout, tracks PaneTracks) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.terminal || layout != w.layout {
+		return "", fmt.Errorf("pane layout changed")
+	}
+	normalized, ok := normalizedPaneTracks(layout, tracks)
+	if !ok {
+		return "", fmt.Errorf("invalid pane sizes")
+	}
+	if w.paneTracks == nil {
+		w.paneTracks = make(map[Layout]PaneTracks)
+	}
+	if len(normalized.Rows) == 0 && len(normalized.Columns) == 0 {
+		delete(w.paneTracks, layout)
+	} else {
+		w.paneTracks[layout] = normalized
+	}
+	w.saveSession()
+	return w.stateError, nil
 }
 
 func (w *Workspace) visiblePaneCount() int {
@@ -46,7 +128,7 @@ func (w *Workspace) visiblePaneCount() int {
 }
 
 func (w *Workspace) view() WorkspaceView {
-	view := WorkspaceView{Layout: w.layout, ActivePane: w.active, StateError: w.stateError, Sidebar: w.sidebar, Panes: make([]Snapshot, w.visiblePaneCount())}
+	view := WorkspaceView{Layout: w.layout, ActivePane: w.active, StateError: w.stateError, Sidebar: w.sidebar, PaneTracks: w.paneTracks[w.layout], Panes: make([]Snapshot, w.visiblePaneCount())}
 	for index := range view.Panes {
 		view.Panes[index] = w.snapshot(index)
 	}

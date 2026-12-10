@@ -28,10 +28,11 @@ type savedPane struct {
 }
 
 type savedWorkspace struct {
-	Panes      []savedPane `json:"panes"`
-	Layout     Layout      `json:"layout,omitempty"`
-	Sidebar    *bool       `json:"sidebar,omitempty"`
-	ActivePane int         `json:"activePane"`
+	Panes      []savedPane           `json:"panes"`
+	Layout     Layout                `json:"layout,omitempty"`
+	Sidebar    *bool                 `json:"sidebar,omitempty"`
+	ActivePane int                   `json:"activePane"`
+	PaneTracks map[Layout]PaneTracks `json:"paneTracks,omitempty"`
 }
 
 type namedWorkspace struct {
@@ -305,7 +306,7 @@ func hasSession(state savedWorkspace) bool {
 }
 
 func (w *Workspace) capture() savedWorkspace {
-	state := savedWorkspace{ActivePane: w.active, Layout: w.layout, Sidebar: w.sidebar, Panes: make([]savedPane, len(w.panes))}
+	state := savedWorkspace{ActivePane: w.active, Layout: w.layout, Sidebar: w.sidebar, Panes: make([]savedPane, len(w.panes)), PaneTracks: copyPaneTracks(w.paneTracks)}
 	for index, group := range w.panes {
 		state.Panes[index].Active = group.active
 		state.Panes[index].Start = group.start
@@ -352,6 +353,7 @@ func (w *Workspace) restoreWorkspace(state savedWorkspace, applyStarts bool) err
 		panes[index] = group
 	}
 	w.panes, w.layout, w.sidebar = panes, layout, state.Sidebar
+	w.paneTracks = copyPaneTracks(state.PaneTracks)
 	w.active = max(0, min(state.ActivePane, w.visiblePaneCount()-1))
 	return nil
 }

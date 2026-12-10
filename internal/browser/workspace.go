@@ -18,6 +18,7 @@ type Workspace struct {
 	mu              sync.Mutex
 	panes           []tabGroup
 	layout          Layout
+	paneTracks      map[Layout]PaneTracks
 	terminal        bool
 	active          int
 	store           stateStore

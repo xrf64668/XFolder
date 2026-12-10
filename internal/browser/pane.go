@@ -227,6 +227,12 @@ func readEntries(path string, showHidden, hideDSStore bool) ([]Entry, error) {
 		return nil, err
 	}
 	defer folder.Close()
+	return readOpenedEntries(folder, showHidden, hideDSStore, func(name string) (os.FileInfo, error) {
+		return os.Stat(filepath.Join(path, name))
+	}, nil)
+}
+
+func readOpenedEntries(folder *os.File, showHidden, hideDSStore bool, stat, lstat func(string) (os.FileInfo, error)) ([]Entry, error) {
 	items, err := folder.ReadDir(-1)
 	if err != nil {
 		return nil, err
@@ -243,7 +249,7 @@ func readEntries(path string, showHidden, hideDSStore bool) ([]Entry, error) {
 		}
 		directory := item.IsDir()
 		if item.Type()&os.ModeSymlink != 0 {
-			target, err := os.Stat(filepath.Join(path, item.Name()))
+			target, err := stat(item.Name())
 			directory = err == nil && target.IsDir()
 		}
 		matched = append(matched, sortEntry{item, strings.ToLower(item.Name()), directory})
@@ -263,7 +269,13 @@ func readEntries(path string, showHidden, hideDSStore bool) ([]Entry, error) {
 	entries := make([]Entry, 0, len(matched))
 	for _, match := range matched {
 		item := match.item
-		info, err := item.Info()
+		var info os.FileInfo
+		var err error
+		if lstat != nil {
+			info, err = lstat(item.Name())
+		} else {
+			info, err = item.Info()
+		}
 		if skipHidden(item.Name(), info, showHidden, hideDSStore) {
 			continue
 		}

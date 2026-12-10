@@ -148,14 +148,16 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     localDrag.textContent = entry?.name ?? "";
   }
   function bindDrop(element, kind, enabled, transfer) {
+    const accepts = types => types.includes(kind) ||
+      (kind === paneType && draggedLocalEntry()?.native && (types.includes("Files") || types.includes("text/uri-list")));
     element.addEventListener("dragover", event => {
-      if (running || !event.dataTransfer.types.includes(kind) || !enabled()) return;
+      if (running || !accepts(event.dataTransfer.types) || !enabled()) return;
       event.preventDefault();
       event.stopPropagation();
       event.dataTransfer.dropEffect = form.elements.moveFiles.checked ? "move" : "copy";
     });
     element.addEventListener("drop", event => {
-      if (running || !event.dataTransfer.types.includes(kind) || !enabled()) return;
+      if (running || !accepts(event.dataTransfer.types) || !enabled()) return;
       event.preventDefault();
       event.stopPropagation();
       if (canLeaveDraft()) call(transfer);

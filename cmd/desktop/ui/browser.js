@@ -237,28 +237,29 @@ function createPane(index) {
   }
 
   const onError = error => status(String(error?.message ?? error), true);
+  async function openExpandedEntry(revision, parts) {
+    if (busy || layoutBusy || element.hidden) return;
+    activate();
+    busy = true;
+    updateCommands();
+    try {
+      const next = await window.go.main.Browser.OpenExpandedEntry(index, revision, parts);
+      if (next) {
+        setSnapshot(next);
+        showStateError(next.stateError);
+        focusListing();
+      }
+      if (browsePreferences.trackRecentFiles || browsePreferences.trackRecentFolders) refreshRecents();
+    } catch (error) {
+      onError(error);
+    } finally {
+      busy = false;
+      updateCommands();
+    }
+  }
   const directoryTree = createDirectoryTree(index, {
     read: (revision, parts) => window.go.main.Browser.ExpandedDirectory(index, revision, parts),
-    async open(revision, parts) {
-      if (busy || layoutBusy || element.hidden) return;
-      activate();
-      busy = true;
-      updateCommands();
-      try {
-        const next = await window.go.main.Browser.OpenExpandedEntry(index, revision, parts);
-        if (next) {
-          setSnapshot(next);
-          showStateError(next.stateError);
-          focusListing();
-        }
-        if (browsePreferences.trackRecentFiles || browsePreferences.trackRecentFolders) refreshRecents();
-      } catch (error) {
-        onError(error);
-      } finally {
-        busy = false;
-        updateCommands();
-      }
-    },
+    open: openExpandedEntry,
     select: selectExpandedEntry,
     preview(entry, parts, button) {
       const selection = selectExpandedEntry(entry, parts, button);
@@ -861,7 +862,21 @@ function createPane(index) {
     },
     openAddressDrop: source => runNavigation(() => window.go.main.Browser.OpenAddressDrop(index, source.pane, source.revision, source.row), true),
     selectRow, configureBrowse,
-    openRow: enterRow, openEntry, setView,
+    selectTreeRow(button) {
+      const item = directoryTree.getRow(button);
+      if (item) return selectExpandedEntry(item.entry, item.parts, button);
+    },
+    async revealTreeRow(revision, parts) {
+      let found;
+      const ok = await runNavigation(async () => {
+        found = await window.go.main.Browser.RevealExpandedEntry(index, revision, parts);
+        return found.pane;
+      });
+      if (!ok) return;
+      if (found.selected >= 0 && ensureRow(found.selected)) selectRow(entryRows[found.selected]);
+      return found;
+    },
+    openRow: enterRow, openEntry, openExpandedEntry, setView,
     selectEntries(mode) {
       const row = ensureRow(selected >= 0 ? selected : entryOrder[0]);
       if (row) selectRow(row, mode);
@@ -921,7 +936,7 @@ function openOperation(index, action, { drop, dragged, paths = [], shelfPaths = 
   const targets = drop ? [drop.pane] : transfer ? transferTargets(index).filter(target => targetPane === undefined || target === targetPane) : [];
   const target = panes[targets[0]]?.getState();
   if (layoutBusy || paneNavigationBusy() || (source.searching && !drop) || !source.snapshot || source.snapshot.missingPath
-    || document.querySelector("dialog[open]")) return;
+    || document.querySelector("dialog[open]:not(#servers[data-docked='true'])")) return;
   if (transfer && !target?.snapshot) return;
   const rows = dragged?.rows ?? source.rows;
   const row = rows[0] ?? -1;
@@ -1805,12 +1820,47 @@ layoutChooser.addEventListener("change", async () => {
   if (!await changeWorkspace(() => window.go.main.Browser.SetLayout(value))) layoutChooser.value = paneGrid.dataset.layout;
 });
 
+function expandedContextActions(index, selection) {
+  if (!selection) return [];
+  const pane = panes[index];
+  const { snapshot, entry, parts } = selection;
+  const separator = document.documentElement.dataset.platform === "windows" ? "\\" : "/";
+  const pathname = [snapshot.path.replace(/[\\/]$/, ""), ...parts].join(separator);
+  const withRow = action => async () => {
+    try {
+      const found = await pane.revealTreeRow(snapshot.revision, parts);
+      if (!found) return;
+      if (found.selected < 0) throw new Error("项目已变化，请刷新后重试。");
+      await action?.(found.pane, found.selected);
+    } catch (error) {
+      pane.status(String(error?.message ?? error), true);
+    }
+  };
+  return [
+    { label: "打开", run: () => pane.openExpandedEntry(snapshot.revision, parts) },
+    { label: "完整预览…", disabled: entry.directory || entry.symlink, run: () => openFullFilePreview(selection) },
+    ...(entry.directory && !entry.symlink ? [{ label: "新建", children: [
+      { label: "新建文件夹", run: withRow((_, folderRow) => openOperation(index, "mkdir", { folderRow })) },
+      { label: "新建文件…", run: withRow((_, folderRow) => openOperation(index, "create", { folderRow })) },
+    ] }] : []),
+    { label: "复制到窗格…", disabled: !transferTargets(index).length, run: withRow(() => openOperation(index, "copy")) },
+    { label: "移动到窗格…", disabled: !transferTargets(index).length, run: withRow(() => openOperation(index, "move")) },
+    { label: "重命名", run: withRow(() => openOperation(index, "rename")) },
+    { label: "移至恢复区…", run: withRow(() => openOperation(index, "remove")) },
+    ...(systemTrashAvailable ? [{ label: operationLabels.trash[0] + "…", run: withRow(() => openOperation(index, "trash")) }] : []),
+    { label: "加入暂存架", run: withRow((view, row) => addToShelf({ pane: index, revision: view.revision, rows: [row] })) },
+    { label: "拷贝路径", run: () => window.runtime.ClipboardSetText(pathname).catch(error => pane.status(String(error), true)) },
+    { label: "定位到所在文件夹", run: withRow() },
+  ];
+}
+
 const panePositions = bindPanePositions(paneGrid, {
-  blocked: () => layoutBusy || paneNavigationBusy() || Boolean(document.querySelector("dialog[open]")),
+  blocked: () => layoutBusy || paneNavigationBusy() || Boolean(document.querySelector("dialog[open]:not(#servers[data-docked='true'])")),
   focus: index => panes[index].focusListing(),
   hideContextDefaults: () => Boolean(commandSettings?.menuOptions().hideDefaults),
   contextActions(index, row) {
     const pane = panes[index];
+    if (row?.matches(".directory-tree-entry")) return expandedContextActions(index, pane.selectTreeRow(row));
     pane.activate();
     if (row && row.getAttribute("aria-pressed") !== "true") pane.selectRow(row);
     const { snapshot, rows } = pane.getState();
@@ -1895,7 +1945,7 @@ const panePositions = bindPanePositions(paneGrid, {
       ...(snapshot.startingPath ? [{ label: "取消固定起始位置", run: () => setStart(true) }] : []),
       { label: "在终端打开", disabled: Boolean(snapshot.missingPath), run: () => runTool("terminal", browsePreferences.terminalApplication) },
       ...(row ? [
-        { label: "完整预览…", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => openFullFilePreview({ pane: index, snapshot, row: rowIndex }) },
+        { label: "完整预览…", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => openFullFilePreview(filePreviewSelection(index, snapshot, rowIndex)) },
         { label: "在编辑器打开", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => runTool("editor", browsePreferences.editorApplication) },
         { label: document.documentElement.dataset.platform === "darwin" ? "在访达中显示" : "在系统文件管理器中显示", run: () => runTool("reveal") },
       ] : []),

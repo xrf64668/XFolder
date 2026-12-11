@@ -99,6 +99,10 @@ func (b *Browser) ExpandedDirectory(pane int, revision uint64, parts []string) (
 	return b.workspace.ExpandedDirectory(pane, revision, parts)
 }
 
+func (b *Browser) RevealExpandedEntry(pane int, revision uint64, parts []string) (browser.SearchLocation, error) {
+	return b.workspace.RevealExpandedEntry(pane, revision, parts)
+}
+
 func (b *Browser) OpenExpandedEntry(pane int, revision uint64, parts []string) (*browser.Snapshot, error) {
 	path, info, err := b.workspace.ExpandedEntryPath(pane, revision, parts)
 	if err != nil {

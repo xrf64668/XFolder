@@ -2,6 +2,7 @@
 
 function createDirectoryTree(pane, { read, open, select, preview, collapse }) {
   const expanded = new Set();
+  const rowsByButton = new WeakMap();
   let nextID = 0;
 
   function attach(item, parts, revision, current) {
@@ -61,6 +62,7 @@ function createDirectoryTree(pane, { read, open, select, preview, collapse }) {
             childButton.type = "button";
             childButton.title = entry.name;
             childButton.setAttribute("aria-pressed", "false");
+            rowsByButton.set(childButton, { entry, parts: childParts });
             childIcon.className = `entry-icon ${fileKind(entry.name, entry.directory)}`;
             childIcon.classList.toggle("link", entry.symlink);
             childIcon.setAttribute("aria-hidden", "true");
@@ -116,5 +118,5 @@ function createDirectoryTree(pane, { read, open, select, preview, collapse }) {
     present();
     if (!branch.hidden) load();
   }
-  return { attach, clear: () => expanded.clear() };
+  return { attach, getRow: button => rowsByButton.get(button), clear: () => expanded.clear() };
 }

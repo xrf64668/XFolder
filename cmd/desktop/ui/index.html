@@ -643,9 +643,10 @@
             </div>
             <div class="server-fields sftp-auth-options">
               <div class="server-field-row server-fingerprint">
-                <label>已核验的主机指纹<input name="fingerprint" placeholder="SHA256:…" spellcheck="false"></label>
+                <label>服务器主机指纹<input name="fingerprint" placeholder="SHA256:…" spellcheck="false" aria-describedby="sftp-fingerprint-help"></label>
                 <label>登录方式<select name="auth"><option value="password">密码</option><option value="key">私钥</option><option value="agent">SSH Agent</option></select></label>
               </div>
+              <small id="sftp-fingerprint-help">从服务器管理员处核对并粘贴完整的 SHA256 指纹。</small>
               <label class="server-key-file">私钥路径<input name="keyFile" spellcheck="false"></label>
             </div>
             <div class="server-fields rclone-options" hidden>

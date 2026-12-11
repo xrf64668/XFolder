@@ -53,6 +53,39 @@ func (w *Workspace) ExpandedEntryPath(index int, revision uint64, parts []string
 	return filepath.Join(view.Path, path), info, nil
 }
 
+// RevealExpandedEntry selects the verified item in its containing folder.
+func (w *Workspace) RevealExpandedEntry(index int, revision uint64, parts []string) (SearchLocation, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	result := SearchLocation{Selected: -1}
+	view, err := w.checkPaneRevision(index, revision)
+	if err != nil {
+		return result, err
+	}
+	root, err := os.OpenRoot(view.Path)
+	if err != nil {
+		return result, err
+	}
+	defer root.Close()
+	relative, info, err := treeEntry(root, view, parts)
+	if err != nil {
+		return result, err
+	}
+	if _, err := w.panes[index].selected().Apply(GoTo, filepath.Join(view.Path, filepath.Dir(relative))); err != nil {
+		return result, err
+	}
+	w.active = index
+	w.saveSession()
+	result.Pane = w.snapshot(index)
+	for row, entry := range result.Pane.Entries {
+		if entry.Name == filepath.Base(relative) && entry.info != nil && os.SameFile(info, entry.info) {
+			result.Selected = row
+			break
+		}
+	}
+	return result, nil
+}
+
 func treeEntry(root *os.Root, view Snapshot, parts []string) (string, os.FileInfo, error) {
 	if len(parts) == 0 || len(parts) > 64 {
 		return "", nil, errors.New("无效的目录层级")

@@ -12,7 +12,7 @@ function bindPanePositions(grid, { blocked, move, focus, contextActions, hideCon
   let placement;
 
   function positions() {
-    return [...grid.children].flatMap((element, index) => element.hidden ? [] : [{
+    return [...grid.querySelectorAll(":scope > .pane")].flatMap((element, index) => element.hidden ? [] : [{
       index, element, bounds: element.getBoundingClientRect(),
     }]).sort((a, b) => a.bounds.top - b.bounds.top || a.bounds.left - b.bounds.left);
   }
@@ -139,14 +139,15 @@ function bindPanePositions(grid, { blocked, move, focus, contextActions, hideCon
     const panes = positions();
     const source = panes.find(pane => pane.element === element);
     if (!source || (panes.length < 2 && alignRight)) return;
-    const button = element.querySelector("[data-pane-position]");
-    if (button === trigger) { close(true); return; }
+    const button = row ?? element.querySelector("[data-pane-position]");
+    if (alignRight && button === trigger) { close(true); return; }
     close();
+    const actions = alignRight ? [] : contextActions(source.index, row);
     trigger = button;
     sourcePosition = source.index;
     trigger.setAttribute("aria-expanded", "true");
     menu.setAttribute("aria-label", alignRight ? "窗格位置" : "快捷操作");
-    renderActions(alignRight ? [] : contextActions(source.index, row));
+    renderActions(actions);
     directions.hidden = targets.hidden = panes.length < 2 || (!alignRight && hideContextDefaults());
     for (const control of directionButtons) {
       const target = neighbor(source, control.dataset.paneDirection, panes);
@@ -171,17 +172,24 @@ function bindPanePositions(grid, { blocked, move, focus, contextActions, hideCon
     const bounds = button.getBoundingClientRect();
     open(button.closest(".pane"), bounds.right, bounds.bottom + 4, true);
   });
-  grid.addEventListener("contextmenu", event => {
+  function openFileMenu(event) {
+    if (event.defaultPrevented) return;
     if (!event.target.closest(".pane-header, .listing") || event.target.closest("input, select, textarea, a")) return;
-    const row = event.target.closest(".entry");
+    const row = event.target.closest(".entry, .directory-tree-entry");
     if (!row && event.target.closest("button")) return;
     const pane = event.target.closest(".pane");
     if (!pane || blocked()) return;
     event.preventDefault();
-    open(pane, event.clientX, event.clientY, false, row);
-  });
+    const bounds = event.target.getBoundingClientRect();
+    open(pane, event.clientX || bounds.left, event.clientY || bounds.bottom, false, row);
+  }
+  grid.addEventListener("contextmenu", openFileMenu);
   grid.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || blocked()) return;
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      openFileMenu(event);
+      return;
+    }
     const element = event.target.closest(".pane");
     if (!element) return;
     const inListing = event.target.closest(".listing");

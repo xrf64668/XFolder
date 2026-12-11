@@ -93,10 +93,13 @@ func (profile Profile) Validate() error {
 	if profile.Protocol != "" && profile.Protocol != "sftp" {
 		return errors.New("unknown server protocol")
 	}
+	if profile.Fingerprint == "" {
+		return errors.New("请填写已核验的 SFTP 服务器主机指纹（SHA256:…）。")
+	}
 	value, marked := strings.CutPrefix(profile.Fingerprint, "SHA256:")
 	digest, err := base64.RawStdEncoding.DecodeString(value)
 	if !marked || err != nil || len(digest) != 32 {
-		return errors.New("use the server's verified SHA256 host key fingerprint")
+		return errors.New("SFTP 主机指纹格式无效。请粘贴服务器管理员提供的完整 SHA256 指纹（含 SHA256: 前缀）。")
 	}
 
 	switch profile.Auth {
@@ -129,7 +132,7 @@ func Connect(ctx context.Context, profile Profile, secret string) (*Session, err
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			actual := ssh.FingerprintSHA256(key)
 			if subtle.ConstantTimeCompare([]byte(actual), []byte(profile.Fingerprint)) != 1 {
-				return fmt.Errorf("SFTP host key mismatch: received %s", actual)
+				return fmt.Errorf("SFTP 主机指纹不匹配。服务器本次提供 %s，请与服务器管理员核对后再连接", actual)
 			}
 			return nil
 		}}

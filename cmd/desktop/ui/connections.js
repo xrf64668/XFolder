@@ -8,6 +8,7 @@ function serverProfileLabel(profile) {
 function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, localPaneDrop, draggedLocalEntry, editorApplication }) {
   const form = dialog.querySelector("form");
   const profiles = form.elements.profile;
+  const fingerprint = form.elements.fingerprint;
   const editor = dialog.querySelector(".server-profile");
   const directory = dialog.querySelector(".server-directory");
   const items = dialog.querySelector(".server-items");
@@ -282,6 +283,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     }
   });
   function setFields(profile) {
+    fingerprint.removeAttribute("aria-invalid");
     remove.disabled = !profile;
     for (const key of ["protocol", "name", "host", "port", "user", "fingerprint", "auth", "keyFile", "start", "program", "icon"]) {
       form.elements[key].value = profile?.[key] ?? ({ protocol: "sftp", port: 22, auth: "password" }[key] ?? "");
@@ -307,6 +309,16 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     result.onDemand = !form.elements.onDemand.disabled && form.elements.onDemand.checked;
     return result;
   }
+  function checkFingerprint(profile) {
+    if (profile.protocol !== "sftp" || /^SHA256:[A-Za-z0-9+/]{43}$/.test(profile.fingerprint)) return true;
+    fingerprint.setAttribute("aria-invalid", "true");
+    fingerprint.focus();
+    report(profile.fingerprint
+      ? "主机指纹格式无效，请粘贴含 SHA256: 前缀的完整指纹。"
+      : "请先向服务器管理员核对主机指纹，再粘贴完整的 SHA256 指纹。", true);
+    return false;
+  }
+  fingerprint.addEventListener("input", () => fingerprint.removeAttribute("aria-invalid"));
   function protocolChanged(resetPort) {
     const protocol = form.elements.protocol.value;
     const auth = form.elements.auth.value;
@@ -374,18 +386,20 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!canLeaveDraft()) return;
+    const profile = readProfile();
+    if (!checkFingerprint(profile)) return;
     call(async () => {
       connectionChange++;
       startupError = "";
       const secret = form.elements.secret.value;
       form.elements.secret.value = "";
-      const profile = readProfile();
       setActive(await api().ConnectServer(profile, secret), profile.name);
       report("已连接");
     });
   });
   dialog.querySelector("[data-server-save]").addEventListener("click", () => call(async () => {
     const profile = readProfile();
+    if (!checkFingerprint(profile)) return;
     const secret = form.elements.secret.value;
     const remember = !form.elements.remember.disabled && form.elements.remember.checked;
     saved = await api().SaveServerProfile(profiles.value, profile, remember, secret);

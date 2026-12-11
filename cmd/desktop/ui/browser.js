@@ -29,7 +29,9 @@ const commands = document.querySelector(".commands");
 const commandTarget = document.querySelector("#command-target");
 const commandButtons = [...commands.querySelectorAll("[data-operation]")];
 const stateWarning = document.querySelector("#state-warning");
-const sharedPreview = createFilePreview(document.querySelector("#workspace-inspector"));
+const workspaceInspector = document.querySelector("#workspace-inspector");
+const sharedPreview = createFilePreview(workspaceInspector);
+bindPreviewDivider(document.querySelector("#preview-divider"), workspaceInspector);
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 const sizeFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
 const layoutPaneNames = {

@@ -1,5 +1,89 @@
 "use strict";
 
+function bindPreviewDivider(handle, inspector) {
+  const container = handle.parentElement;
+  const storageKey = "xfolder.desktop.previewWidth";
+  const property = "--workspace-preview-width";
+  let width;
+  let dragging;
+
+  function apply(next) {
+    width = next;
+    if (width === undefined) container.style.removeProperty(property);
+    else container.style.setProperty(property, `${width}px`);
+  }
+
+  function save() {
+    try {
+      if (width === undefined) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, String(width));
+    } catch {}
+  }
+
+  try {
+    const saved = Number(localStorage.getItem(storageKey));
+    if (Number.isFinite(saved) && saved > 0) apply(saved);
+  } catch {}
+
+  function actualWidth() { return Math.round(inspector.getBoundingClientRect().width); }
+
+  function commit() {
+    const measured = actualWidth();
+    if (!measured) return;
+    apply(measured);
+    save();
+  }
+
+  function finish(cancel = false) {
+    if (!dragging) return;
+    const original = dragging.width;
+    dragging = undefined;
+    container.classList.remove("resizing-panes");
+    if (cancel) apply(original);
+    else if (width !== original) commit();
+  }
+
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || dragging) return;
+    event.preventDefault();
+    handle.focus({ preventScroll: true });
+    handle.setPointerCapture(event.pointerId);
+    dragging = { pointer: event.pointerId, start: event.clientX, actual: actualWidth(), width };
+    container.classList.add("resizing-panes");
+  });
+  handle.addEventListener("pointermove", event => {
+    if (dragging?.pointer !== event.pointerId) return;
+    apply(Math.max(1, dragging.actual + dragging.start - event.clientX));
+  });
+  handle.addEventListener("pointerup", event => {
+    if (dragging?.pointer === event.pointerId) finish();
+  });
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    handle.addEventListener(type, event => {
+      if (dragging?.pointer === event.pointerId) finish(true);
+    });
+  }
+  handle.addEventListener("dblclick", () => { apply(undefined); save(); });
+  handle.addEventListener("keydown", event => {
+    if (event.key === "Escape" && dragging) {
+      event.preventDefault();
+      finish(true);
+    } else if (["ArrowLeft", "ArrowRight"].includes(event.key) && !dragging) {
+      event.preventDefault();
+      const delta = (event.key === "ArrowLeft" ? 1 : -1) * (event.shiftKey ? 48 : 16);
+      apply(Math.max(1, actualWidth() + delta));
+      commit();
+    }
+  });
+  const observer = new ResizeObserver(() => {
+    if (!handle.getClientRects().length) { finish(true); return; }
+    const measured = actualWidth();
+    handle.setAttribute("aria-valuenow", String(Math.round(100 * measured / Math.max(1, container.clientWidth))));
+  });
+  observer.observe(container);
+  observer.observe(inspector);
+}
+
 function bindPaneDividers(grid, { save, blocked }) {
   const axes = ["rows", "columns"];
   const handles = new Map();

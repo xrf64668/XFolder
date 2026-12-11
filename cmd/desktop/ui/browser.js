@@ -1023,7 +1023,7 @@ const operationLabels = {
   copy: ["复制", "已复制"],
   move: ["移动", "已移动"],
   remove: ["移至恢复区", "已移至恢复区"],
-  trash: ["移至系统废纸篓", "已移至系统废纸篓"],
+  trash: ["移到废纸篓", "已移到废纸篓"],
 };
 let operation;
 let operating = false;
@@ -1946,17 +1946,17 @@ function expandedContextActions(index, selection) {
     }
   };
   return [
-    { label: "打开", run: () => pane.openExpandedEntry(snapshot.revision, parts) },
-    { label: "完整预览…", disabled: entry.directory || entry.symlink, run: () => openFullFilePreview(selection) },
-    ...(entry.directory && !entry.symlink ? [{ label: "新建", children: [
+    ...(entry.directory && !entry.symlink ? [
       { label: "新建文件夹", run: withRow((_, folderRow) => openOperation(index, "mkdir", { folderRow })) },
       { label: "新建文件…", run: withRow((_, folderRow) => openOperation(index, "create", { folderRow })) },
-    ] }] : []),
+    ] : []),
+    { label: "打开", run: () => pane.openExpandedEntry(snapshot.revision, parts) },
+    { label: "完整预览…", disabled: entry.directory || entry.symlink, run: () => openFullFilePreview(selection) },
     { label: "复制到窗格…", disabled: !transferTargets(index).length, run: () => openOperation(index, "copy") },
     { label: "移动到窗格…", disabled: !transferTargets(index).length, run: () => openOperation(index, "move") },
     { label: "重命名", run: () => openOperation(index, "rename") },
-    { label: "移至恢复区…", run: withRow(() => openOperation(index, "remove")) },
     ...(systemTrashAvailable ? [{ label: operationLabels.trash[0] + "…", run: withRow(() => openOperation(index, "trash")) }] : []),
+    { label: "移至恢复区…", run: withRow(() => openOperation(index, "remove")) },
     { label: "加入暂存架", run: () => addToShelf({ pane: index, revision: snapshot.revision, parts }) },
     { label: "拷贝路径", run: () => window.runtime.ClipboardSetText(pathname).catch(error => pane.status(String(error), true)) },
     { label: "定位到所在文件夹", run: withRow() },
@@ -2024,18 +2024,18 @@ const panePositions = bindPanePositions(paneGrid, {
       })) : []),
     ] : [];
     return [
-      ...(fileCreation.length ? [{ label: "新建", children: fileCreation }] : []),
+      ...fileCreation,
       ...(row ? [
         { label: "打开", run: () => pane.openRow(row) },
         { label: menuSettings.hideSelection ? "复制到窗格…" : `复制 ${rows.length} 项到窗格…`, disabled: !transferTargets(index).length || Boolean(snapshot.missingPath), run: () => openOperation(index, "copy") },
         { label: menuSettings.hideSelection ? "移动到窗格…" : `移动 ${rows.length} 项到窗格…`, disabled: !transferTargets(index).length || Boolean(snapshot.missingPath), run: () => openOperation(index, "move") },
-        { label: "移至恢复区…", disabled: Boolean(snapshot.missingPath), run: () => openOperation(index, "remove") },
         ...(systemTrashAvailable ? [{ label: operationLabels.trash[0] + "…", disabled: Boolean(snapshot.missingPath), run: () => openOperation(index, "trash") }] : []),
+        { label: "移至恢复区…", disabled: Boolean(snapshot.missingPath), run: () => openOperation(index, "remove") },
         { label: "重命名", disabled: rows.length !== 1 || Boolean(snapshot.missingPath), run: () => openOperation(index, "rename") },
         ...(rows.length > 1 ? [{ label: "批量重命名…", disabled: Boolean(snapshot.missingPath), run: () => openBatchRename(index, snapshot, rows, browsePreferences.advancedRename) }] : []),
-        ...(canRenameSelection(pane.getState()) && renamePresets.length ? [{ label: "快速重命名",
-          children: renamePresets.map(item => ({ label: item.name, run: () => openRenamePreset(index, item.name) })),
-        }] : []),
+        ...(canRenameSelection(pane.getState()) ? renamePresets.map(item => ({
+          label: `快速重命名 · ${item.name}`, run: () => openRenamePreset(index, item.name),
+        })) : []),
         { label: "加入暂存架", disabled: Boolean(snapshot.missingPath), run: () => addToShelf({ pane: index, revision: snapshot.revision, rows }) },
         { label: "文件哈希…", disabled: !rows.length || rows.length > 2 || rows.some(i => snapshot.entries[i].directory || snapshot.entries[i].symlink), run: () => openHashes(index, snapshot.revision, rows) },
         { label: "创建 ZIP／7Z…", disabled: Boolean(snapshot.missingPath) || rows.some(i => snapshot.entries[i].symlink), run: () => openArchive(index, snapshot, rows, false) },
@@ -2047,7 +2047,6 @@ const panePositions = bindPanePositions(paneGrid, {
         { label: "文件夹显示设置…", disabled: Boolean(snapshot.missingPath), run: () => openFolderDisplay(index, snapshot, folderDisplays.get(snapshot.path)) },
         { label: "比较文件夹…", disabled: Boolean(snapshot.missingPath), run: () => compareFromPane(index) },
       ]),
-      { label: "位置与工具", children: [
       ...(!row || snapshot.entries[rowIndex].directory
         ? [{ label: "设为起始位置", disabled: Boolean(snapshot.missingPath), run: () => setStart(false) }]
         : []),
@@ -2067,7 +2066,6 @@ const panePositions = bindPanePositions(paneGrid, {
         { label: `设置${iconScope}…`, run: () => setIcon(false) },
         { label: "恢复默认图标", run: () => setIcon(true) },
       ] : []),
-      ] },
       ...custom,
       ...(menuSettings.collapseQuickLaunches && launchActions.length ? [{ label: "快捷启动", children: launchActions }] : launchActions),
     ];
@@ -2275,7 +2273,7 @@ function installPlatform(info) {
   trashButton.hidden = !systemTrashAvailable;
   if (info.platform === "windows") {
     trashButton.textContent = "打开系统回收站";
-    operationLabels.trash = ["移至系统回收站", "已移至系统回收站，可在回收站还原。"];
+    operationLabels.trash = ["移到回收站", "已移到回收站，可在回收站还原。"];
   }
   document.documentElement.dataset.platform = info.platform;
   document.documentElement.dataset.windowsKeys = String(windowsKeys());

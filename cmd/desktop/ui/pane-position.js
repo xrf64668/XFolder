@@ -116,6 +116,7 @@ function bindPanePositions(grid, { blocked, move, focus, contextActions, hideCon
   function placeMenu(x, y, alignRight) {
     placement = { x, y, alignRight };
     menu.hidden = false;
+    menu.scrollTop = 0;
     positionMenu();
     const first = [...contextual.querySelectorAll("button:not(:disabled), summary")].find(control => control.getClientRects().length);
     (first ?? (targets.hidden ? null : targets.firstElementChild))?.focus({ preventScroll: true });

@@ -13,9 +13,9 @@
     <key>CFBundleIconFile</key>
     <string>XFolder.icns</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.7.36</string>
+    <string>0.7.37</string>
     <key>CFBundleVersion</key>
-    <string>56</string>
+    <string>57</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>

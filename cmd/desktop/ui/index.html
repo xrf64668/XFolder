@@ -146,12 +146,6 @@
           <summary class="chrome-button chrome-outlined" data-icon="layout">布局</summary>
           <div class="chrome-popover chrome-layout-grid" aria-label="窗格布局"></div>
         </details>
-        <div class="chrome-segment" role="group" aria-label="当前窗格视图">
-          <button type="button" data-chrome-view="list" aria-pressed="true">列表</button>
-          <button type="button" data-chrome-view="icons" aria-pressed="false">图标</button>
-          <button type="button" data-chrome-view="columns" aria-pressed="false">分栏</button>
-          <button type="button" data-chrome-view="gallery" aria-pressed="false">画廊</button>
-        </div>
         <div class="chrome-tool-group chrome-file-tools">
           <details class="chrome-menu" id="chrome-new">
             <summary class="chrome-button chrome-tool" data-icon="add">新建</summary>
@@ -231,9 +225,12 @@
       <div class="tab-bar">
         <div class="tabs" role="tablist"></div>
         <button type="button" class="tab-add" data-tab="new" aria-label="新建标签页" title="新建标签页">+</button>
-        <select class="view-mode" aria-label="浏览视图">
-          <option value="list">列表</option><option value="icons">图标</option><option value="columns">分栏</option><option value="gallery">画廊</option>
-        </select>
+        <div class="pane-view-picker">
+          <span class="pane-view-icon" aria-hidden="true"></span>
+          <select class="view-mode" aria-label="浏览视图">
+            <option value="list">列表</option><option value="icons">图标</option><option value="columns">分栏</option><option value="gallery">画廊</option>
+          </select>
+        </div>
       </div>
       <form class="navigation">
         <div class="navigation-buttons" role="group" aria-label="目录导航">

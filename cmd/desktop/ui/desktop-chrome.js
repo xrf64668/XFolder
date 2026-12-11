@@ -5,6 +5,10 @@ const desktopIcons = {
   sidebar: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/>',
   workspaces: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18m-9-4v4"/>',
   layout: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M11 5v14m0-7h10"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+  icons: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  columns: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14m6-14v14"/>',
+  gallery: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M5 20h2m4 0h2m4 0h2"/>',
   add: '<path d="M12 5v14M5 12h14"/>',
   back: '<path d="m14 6-6 6 6 6"/>',
   forward: '<path d="m10 6 6 6-6 6"/>',
@@ -42,7 +46,6 @@ function addDesktopIcon(control, name) {
 function bindDesktopChrome(options) {
   const root = document.documentElement;
   const previews = [...document.querySelectorAll("[data-chrome-preview]")];
-  const views = [...document.querySelectorAll("[data-chrome-view]")];
   const commands = [...document.querySelectorAll("[data-chrome-command]")];
   const menus = [...document.querySelectorAll(".chrome-menu")];
   const results = document.querySelector("[data-saved-workspaces]");
@@ -115,7 +118,6 @@ function bindDesktopChrome(options) {
     summary?.focus();
     options.run(button.dataset.chromeCommand);
   });
-  for (const button of views) button.addEventListener("click", () => options.view(button.dataset.chromeView));
   for (const button of previews) button.addEventListener("click", () => {
     closeMenus();
     previewSummary.focus();
@@ -146,7 +148,7 @@ function bindDesktopChrome(options) {
       workspaceStrip.replaceChildren(...names.map(name => workspaceButton(name, false)));
       results.replaceChildren(...names.map(name => workspaceButton(name, true)));
     },
-    render({ view, preview, hiddenStatus, disabled, actions }) {
+    render({ preview, hiddenStatus, disabled, actions }) {
       for (const button of [...workspaceStrip.children, ...results.children]) {
         const action = actions.get(`workspace:${button.dataset.workspaceName}`);
         button.disabled = !action || Boolean(action.disabled);
@@ -155,10 +157,6 @@ function bindDesktopChrome(options) {
         const action = actions.get(button.dataset.chromeCommand);
         button.disabled = !action || Boolean(action.disabled);
         if (button.dataset.chromeCommand === "desktop-toggle") button.hidden = !action || action.disabled;
-      }
-      for (const button of views) {
-        button.disabled = disabled;
-        button.setAttribute("aria-pressed", String(button.dataset.chromeView === view));
       }
       for (const button of previews) {
         button.disabled = disabled;

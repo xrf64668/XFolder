@@ -2,6 +2,7 @@
 
 function createDesktopView(element, index, navigate, reveal, onError, changeView) {
   const selector = element.querySelector(".view-mode");
+  const icon = element.querySelector(".pane-view-icon");
   const listing = element.querySelector(".listing");
   const parent = element.querySelector(".column-parent");
   const children = element.querySelector(".column-children");
@@ -39,6 +40,11 @@ function createDesktopView(element, index, navigate, reveal, onError, changeView
     currentMode = next;
     selector.value = mode;
     selector.disabled = searching || Boolean(view.missingPath);
+    if (icon.dataset.mode !== mode) {
+      icon.replaceChildren();
+      addDesktopIcon(icon, mode);
+      icon.dataset.mode = mode;
+    }
     const ticket = ++sequence;
     listing.dataset.view = next;
     parent.hidden = children.hidden = next !== "columns";

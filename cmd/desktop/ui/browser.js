@@ -181,7 +181,7 @@ function updateCommands() {
     }
   }
   if (desktopChrome) {
-    desktopChrome.render({ view: source.view, preview: browsePreferences.preview, hiddenStatus: browsePreferences.hideStatus,
+    desktopChrome.render({ preview: browsePreferences.preview, hiddenStatus: browsePreferences.hideStatus,
       disabled: layoutChooser.disabled, actions: desktopActions() });
     for (const button of document.querySelectorAll(".sidebar [data-location]")) {
       const side = button.closest("#right-sidebar") ? 1 : 0;
@@ -2398,7 +2398,6 @@ desktopChrome = bindDesktopChrome({
   layout: layoutChooser,
   paneCount: layout => layoutPaneNames[layout].length,
   run: runDesktopAction,
-  view: mode => panes[activePane].setView(mode),
   preview: async mode => {
     if (mode === browsePreferences.preview || layoutChooser.disabled) return;
     try { await saveBrowseOverrides({ preview: mode }); }

@@ -102,6 +102,15 @@ async function renderFilePreview(artwork, { pane, snapshot, row, entry, parts },
       } else if (data.kind === "text") {
         artwork.replaceChildren(previewElement("pre", data.content || "空文件"));
         if (data.truncated) artwork.append(previewElement("small", "仅显示文件开头"));
+      } else if (data.kind === "html") {
+        const page = document.createElement("iframe");
+        page.className = "html-preview";
+        page.title = entry.name;
+        page.setAttribute("sandbox", "");
+        page.referrerPolicy = "no-referrer";
+        page.srcdoc = data.content;
+        artwork.replaceChildren(page);
+        if (data.truncated) artwork.append(previewElement("small", "仅显示文件开头"));
       } else if (data.kind === "hex") {
         renderHexPreview(artwork, data, preview, current);
       } else if (!hex) {
@@ -226,6 +235,7 @@ function bindFullFilePreview(dialog) {
     const availableHeight = Math.max(1, viewport.offsetHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom));
     artwork.style.setProperty("--preview-scale", String(factor));
     artwork.style.setProperty("--preview-space", `${Math.max(1, viewport.clientWidth - horizontalPadding)}px`);
+    artwork.style.setProperty("--preview-height", `${availableHeight}px`);
     const media = artwork.querySelector("img,video,audio");
     if (media) {
       const width = media.naturalWidth || media.videoWidth;

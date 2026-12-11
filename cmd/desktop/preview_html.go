@@ -36,6 +36,10 @@ func readHTMLPreview(file io.ReaderAt) (desktopFilePreview, error) {
 	if err != nil {
 		return desktopFilePreview{}, err
 	}
+	return renderHTMLPreview(document, truncated)
+}
+
+func renderHTMLPreview(document *html.Node, truncated bool) (desktopFilePreview, error) {
 	filterHTMLPreview(document)
 	for element := range document.Descendants() {
 		if element.Type != html.ElementNode || element.Data != "head" || element.Namespace != "" {

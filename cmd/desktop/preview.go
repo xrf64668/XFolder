@@ -101,6 +101,15 @@ func previewFileAt(path string, info os.FileInfo, offset string, full bool) (des
 		}
 		return data, verifyPreviewSource(path, info)
 	}
+	if isMarkdownPreview(path, mime) {
+		data, err := readMarkdownPreview(file, mime)
+		if err != nil {
+			return desktopFilePreview{}, err
+		}
+		if data.Kind != "" {
+			return data, verifyPreviewSource(path, info)
+		}
+	}
 	if kind := inlineMediaKind(mime); kind != "" && info.Size() <= inlineMediaLimit {
 		data, err := io.ReadAll(io.NewSectionReader(file, 0, inlineMediaLimit+1))
 		if err != nil {

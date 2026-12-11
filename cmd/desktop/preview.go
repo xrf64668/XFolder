@@ -94,6 +94,16 @@ func previewFileAt(path string, info os.FileInfo, offset string, full bool) (des
 		return desktopFilePreview{}, err
 	}
 	mime := http.DetectContentType(sample)
+	extension := strings.ToLower(filepath.Ext(path))
+	if extension == ".svg" || extension == ".svgz" {
+		data, err := readSVGPreview(file, extension == ".svgz")
+		if err != nil {
+			return desktopFilePreview{}, err
+		}
+		if data.Kind != "" {
+			return data, verifyPreviewSource(path, info)
+		}
+	}
 	if isHTMLPreview(path, mime) {
 		data, err := readHTMLPreview(file)
 		if err != nil {
@@ -110,13 +120,24 @@ func previewFileAt(path string, info os.FileInfo, offset string, full bool) (des
 			return data, verifyPreviewSource(path, info)
 		}
 	}
-	if kind := inlineMediaKind(mime); kind != "" && info.Size() <= inlineMediaLimit {
+	if (extension == ".mmd" || extension == ".mermaid") && strings.HasPrefix(mime, "text/") {
+		if data := standaloneMermaidPreview(sample, mime); data.Kind != "" {
+			return data, verifyPreviewSource(path, info)
+		}
+	}
+	if (extension == ".csv" || extension == ".tsv") && strings.HasPrefix(mime, "text/") {
+		if data := delimitedTablePreview(sample, mime, extension); data.Kind != "" {
+			return data, verifyPreviewSource(path, info)
+		}
+	}
+	mediaMIME := previewMediaMIME(sample, mime, extension)
+	if kind := inlineMediaKind(mediaMIME); kind != "" && info.Size() <= inlineMediaLimit {
 		data, err := io.ReadAll(io.NewSectionReader(file, 0, inlineMediaLimit+1))
 		if err != nil {
 			return desktopFilePreview{}, err
 		}
 		if len(data) <= inlineMediaLimit {
-			return desktopFilePreview{Kind: kind, Content: mediaDataURL(mime, data)}, nil
+			return desktopFilePreview{Kind: kind, Content: mediaDataURL(mediaMIME, data)}, verifyPreviewSource(path, info)
 		}
 	}
 	// Recognized non-text formats such as PDFs sometimes contain only ASCII.
@@ -132,7 +153,7 @@ func previewFileAt(path string, info os.FileInfo, offset string, full bool) (des
 	if image := nativePreviewThumbnail(path, thumbnailSize); image != "" {
 		return desktopFilePreview{Kind: "native", Content: image}, verifyPreviewSource(path, info)
 	}
-	if strings.EqualFold(filepath.Ext(path), ".xmind") {
+	if extension == ".xmind" {
 		if image := mindMapThumbnail(file, info.Size()); image != "" {
 			return desktopFilePreview{Kind: "native", Content: image}, verifyPreviewSource(path, info)
 		}
@@ -185,19 +206,6 @@ func boundedInlineText(data []byte, mime string, limit int) textPreview {
 		units = units[:len(units)-1]
 	}
 	return textPreview{Text: string(utf16.Decode(units)), Truncated: truncated, Supported: true}
-}
-
-func inlineMediaKind(mime string) string {
-	switch mime {
-	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/x-icon":
-		return "image"
-	case "audio/mpeg", "audio/aiff", "audio/wave", "application/ogg":
-		return "audio"
-	case "video/mp4", "video/webm":
-		return "video"
-	default:
-		return ""
-	}
 }
 
 func mediaDataURL(mime string, data []byte) string {

@@ -112,9 +112,9 @@ function folderName(path) {
 }
 
 const fileKinds = new Map(Object.entries({
-  code: "c cc cpp cs css go h hpp html java js json jsx kt lua m mdx php py rb rs sh sql swift toml ts tsx vue xml yaml yml",
-  document: "csv doc docx epub md numbers odf ods odt pages pdf ppt pptx rtf tex txt xls xlsx",
-  media: "aac aiff avi bmp flac gif heic jpeg jpg m4a mkv mov mp3 mp4 ogg png svg tiff wav webm webp",
+  code: "c cc cpp cs css go h hpp htm html java js json jsx kt lua m mdx php py rb rs sh sql swift toml ts tsx vue xhtml xml yaml yml",
+  document: "csv doc docx epub markdown md mdown mermaid mkd mkdn mkdown mdwn mmd numbers odf ods odt pages pdf ppt pptx rtf tex tsv txt xls xlsx",
+  media: "aac aiff avi avif bmp flac gif heic jpeg jpg m4a m4b m4r mkv mov mp3 mp4 oga ogg ogv opus png svg svgz tiff wav webm webp",
 }).flatMap(([kind, extensions]) => extensions.split(" ").map(extension => [extension, kind])));
 
 function fileKind(name, directory) {

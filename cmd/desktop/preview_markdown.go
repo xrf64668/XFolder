@@ -23,8 +23,35 @@ var markdownPreview = goldmark.New(
 )
 
 func isMarkdownPreview(path, mime string) bool {
-	ext := strings.ToLower(filepath.Ext(path))
-	return (ext == ".md" || ext == ".markdown") && strings.HasPrefix(mime, "text/")
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mkdown", ".mdwn":
+		return strings.HasPrefix(mime, "text/")
+	default:
+		return false
+	}
+}
+
+func standaloneMermaidPreview(sample []byte, mime string) desktopFilePreview {
+	preview := boundedInlineText(sample, mime, mermaidPreviewLimit)
+	if !preview.Supported || preview.Truncated || strings.ContainsFunc(preview.Text, isBinaryControl) {
+		return desktopFilePreview{}
+	}
+	svg := mermaidPreviewSVG(preview.Text, inlineMediaLimit)
+	if len(svg) == 0 {
+		return desktopFilePreview{}
+	}
+	return desktopFilePreview{Kind: "image", Content: mediaDataURL(svgPreviewMIME, svg)}
+}
+
+func mermaidPreviewSVG(source string, limit int) []byte {
+	if len(source) > mermaidPreviewLimit {
+		return nil
+	}
+	svg, err := mermaid.Render(source)
+	if err != nil || len(svg) > limit {
+		return nil
+	}
+	return svg
 }
 
 func readMarkdownPreview(file io.ReaderAt, mime string) (desktopFilePreview, error) {
@@ -69,18 +96,15 @@ func renderMarkdownDiagrams(document *html.Node) {
 	remaining := inlineMediaLimit
 	for _, code := range blocks {
 		source := code.FirstChild.Data
-		if len(source) > mermaidPreviewLimit {
-			continue
-		}
-		svg, err := mermaid.Render(source)
-		if err != nil || len(svg) == 0 || len(svg) > remaining {
+		svg := mermaidPreviewSVG(source, remaining)
+		if len(svg) == 0 {
 			continue
 		}
 		remaining -= len(svg)
 		figure := &html.Node{Type: html.ElementNode, DataAtom: atom.Figure, Data: "figure",
 			Attr: []html.Attribute{{Key: "class", Val: "diagram"}}}
 		figure.AppendChild(&html.Node{Type: html.ElementNode, DataAtom: atom.Img, Data: "img",
-			Attr: []html.Attribute{{Key: "alt", Val: "Mermaid 图表"}, {Key: "src", Val: mediaDataURL("image/svg+xml", svg)}}})
+			Attr: []html.Attribute{{Key: "alt", Val: "Mermaid 图表"}, {Key: "src", Val: mediaDataURL(svgPreviewMIME, svg)}}})
 		pre := code.Parent
 		pre.Parent.InsertBefore(figure, pre)
 		pre.Parent.RemoveChild(pre)

@@ -37,15 +37,18 @@
       <h1>XFolder</h1>
     </div>
     <button type="button" class="chrome-button chrome-icon-only" id="sidebar-toggle" data-icon="sidebar" aria-label="切换侧边栏" title="切换侧边栏" aria-controls="desktop-sidebar" aria-pressed="false" disabled></button>
+    <div class="chrome-workspace-group">
+      <details class="chrome-menu" id="chrome-workspaces">
+        <summary class="chrome-button" data-icon="workspaces">工作区</summary>
+        <div class="chrome-popover">
+          <div data-saved-workspaces></div>
+          <button type="button" class="chrome-choice" data-chrome-command="workspaces">管理工作区…</button>
+        </div>
+      </details>
+      <nav class="chrome-workspace-strip" aria-label="已保存的工作区" hidden></nav>
+      <button type="button" class="chrome-button chrome-save" data-chrome-command="save-workspace" data-icon="add" title="保存当前工作区" aria-label="保存当前工作区"><span>保存工作区</span></button>
+    </div>
     <nav id="workspace-tabs" aria-label="窗口工作区标签" hidden></nav>
-    <details class="chrome-menu" id="chrome-workspaces">
-      <summary class="chrome-button" data-icon="workspaces">工作区</summary>
-      <div class="chrome-popover">
-        <div data-saved-workspaces></div>
-        <button type="button" class="chrome-choice" data-chrome-command="workspaces">管理工作区…</button>
-      </div>
-    </details>
-    <button type="button" class="chrome-button chrome-save" data-chrome-command="save-workspace" data-icon="add" title="保存当前工作区" aria-label="保存当前工作区"><span>保存工作区</span></button>
     <div class="chrome-top-actions">
       <button type="button" class="chrome-button chrome-search" data-chrome-command="global-search" data-icon="search"><span>搜索</span></button>
       <button type="button" class="chrome-button chrome-icon-only" data-chrome-command="desktop-toggle" data-icon="desktop" title="显示或恢复桌面窗口" aria-label="显示或恢复桌面窗口" hidden></button>

@@ -46,10 +46,12 @@ function bindDesktopChrome(options) {
   const commands = [...document.querySelectorAll("[data-chrome-command]")];
   const menus = [...document.querySelectorAll(".chrome-menu")];
   const results = document.querySelector("[data-saved-workspaces]");
+  const workspaceStrip = document.querySelector(".chrome-workspace-strip");
   const layoutItems = document.querySelector(".chrome-layout-grid");
   const layoutSummary = layoutItems.previousElementSibling;
   const previewSummary = document.querySelector("#chrome-preview summary");
   const toolbarStatus = document.querySelector(".workspace-status");
+  let workspaceNames = [];
   document.querySelectorAll("[data-icon]").forEach(control => addDesktopIcon(control, control.dataset.icon));
 
   function closeMenus(except) {
@@ -120,23 +122,35 @@ function bindDesktopChrome(options) {
     options.preview(button.dataset.chromePreview);
   });
 
+  function workspaceButton(name, inMenu) {
+    const button = document.createElement("button");
+    const label = document.createElement("span");
+    button.type = "button";
+    button.className = `${inMenu ? "chrome-choice" : "chrome-button chrome-workspace-tab"} chrome-workspace-name`;
+    button.dataset.workspaceName = name;
+    label.textContent = button.title = name;
+    button.append(label);
+    button.addEventListener("click", () => {
+      closeMenus();
+      if (inMenu) document.querySelector("#chrome-workspaces summary").focus();
+      options.run(`workspace:${name}`);
+    });
+    return button;
+  }
+
   return {
     renderWorkspaceNames(names) {
-      results.replaceChildren(...names.map(name => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "chrome-choice chrome-workspace-name";
-        button.textContent = name;
-        button.title = name;
-        button.addEventListener("click", () => {
-          closeMenus();
-          document.querySelector("#chrome-workspaces summary").focus();
-          options.run(`workspace:${name}`);
-        });
-        return button;
-      }));
+      if (names.length === workspaceNames.length && names.every((name, index) => workspaceNames[index] === name)) return;
+      workspaceNames = [...names];
+      workspaceStrip.hidden = !names.length;
+      workspaceStrip.replaceChildren(...names.map(name => workspaceButton(name, false)));
+      results.replaceChildren(...names.map(name => workspaceButton(name, true)));
     },
     render({ view, preview, hiddenStatus, disabled, actions }) {
+      for (const button of [...workspaceStrip.children, ...results.children]) {
+        const action = actions.get(`workspace:${button.dataset.workspaceName}`);
+        button.disabled = !action || Boolean(action.disabled);
+      }
       for (const button of commands) {
         const action = actions.get(button.dataset.chromeCommand);
         button.disabled = !action || Boolean(action.disabled);

@@ -1588,7 +1588,7 @@ body > .workspace { grid-row: 3; }
   cursor: pointer;
 }
 .chrome-button:not(:disabled):hover, .chrome-choice:not(:disabled):hover { background: var(--hover); color: var(--ink); }
-.chrome-button:is([aria-expanded="true"], .is-on), .chrome-menu[open] > summary,
+.chrome-button:is([aria-expanded="true"], .is-on), #preview-toggle[aria-pressed="true"], .chrome-menu[open] > summary,
 .chrome-choice[aria-pressed="true"], .chrome-layout-choice[aria-pressed="true"] { background: var(--selection); color: var(--accent); }
 .chrome-button:disabled, .chrome-choice:disabled, .chrome-layout-choice:disabled { color: var(--disabled); cursor: default; }
 .chrome-icon-only { width: 1.875rem; padding-inline: 0; }

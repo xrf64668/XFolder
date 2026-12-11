@@ -18,6 +18,7 @@ const desktopIcons = {
   sync: '<path d="M20 8H5l4-4M4 16h15l-4 4"/>',
   tray: '<path d="M8 12H4l2-7h12l2 7h-4l-2 3h-4Zm-4 0v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"/>',
   preview: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>',
+  "preview-panel": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/>',
   rename: '<path d="m15 5 4 4M5 19l4-.8L20 7a1.4 1.4 0 0 0-2-2L7 16Z"/>',
   archive: '<rect x="4" y="4" width="16" height="4" rx="1"/><path d="M5 8v11h14V8m-9 4h4"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 1.4-3.4A1.5 1.5 0 0 1 16.5 15H19a2 2 0 0 0 2-2c0-5.5-4-10-9-10Z"/><path d="M7 12h.01M9 7h.01M14 7h.01M17 10h.01"/>',
@@ -53,13 +54,54 @@ function bindDesktopChrome(options) {
   const layoutItems = document.querySelector(".chrome-layout-grid");
   const layoutSummary = layoutItems.previousElementSibling;
   const previewSummary = document.querySelector("#chrome-preview summary");
+  const previewToggle = document.querySelector("#preview-toggle");
+  const previewPositionKey = "xfolder.desktop.previewPosition";
+  const previewPositions = previews.map(button => button.dataset.chromePreview).filter(mode => mode !== "off");
   const toolbarStatus = document.querySelector(".workspace-status");
   let workspaceNames = [];
+  let previewMode = "off";
+  let lastPreviewPosition = "shared-right";
+  let previewDisabled = true;
+  let previewChanging = false;
+  try {
+    const saved = localStorage.getItem(previewPositionKey);
+    if (previewPositions.includes(saved)) lastPreviewPosition = saved;
+  } catch {}
   document.querySelectorAll("[data-icon]").forEach(control => addDesktopIcon(control, control.dataset.icon));
 
   function closeMenus(except) {
     for (const menu of menus) if (menu !== except) menu.open = false;
   }
+
+  function updatePreviewControls() {
+    const shown = previewMode !== "off";
+    const unavailable = previewDisabled || previewChanging;
+    previewToggle.disabled = previewDisabled;
+    previewToggle.setAttribute("aria-disabled", String(unavailable));
+    previewToggle.setAttribute("aria-pressed", String(shown));
+    previewToggle.title = shown ? "隐藏预览" : "显示预览";
+    previewSummary.classList.toggle("is-on", shown);
+    for (const button of previews) {
+      button.disabled = unavailable;
+      button.setAttribute("aria-pressed", String(button.dataset.chromePreview === previewMode));
+    }
+  }
+
+  async function changePreview(mode) {
+    if (previewDisabled || previewChanging || mode === previewMode) return;
+    previewChanging = true;
+    updatePreviewControls();
+    try { await options.preview(mode); }
+    finally {
+      previewChanging = false;
+      updatePreviewControls();
+    }
+  }
+
+  previewToggle.addEventListener("click", () => {
+    closeMenus();
+    changePreview(previewMode === "off" ? lastPreviewPosition : "off");
+  });
   document.addEventListener("pointerdown", event => closeMenus(event.target.closest(".chrome-menu")));
   document.addEventListener("focusin", event => closeMenus(event.target.closest(".chrome-menu")));
   document.addEventListener("keydown", event => {
@@ -121,7 +163,7 @@ function bindDesktopChrome(options) {
   for (const button of previews) button.addEventListener("click", () => {
     closeMenus();
     previewSummary.focus();
-    options.preview(button.dataset.chromePreview);
+    changePreview(button.dataset.chromePreview);
   });
 
   function workspaceButton(name, inMenu) {
@@ -158,17 +200,19 @@ function bindDesktopChrome(options) {
         button.disabled = !action || Boolean(action.disabled);
         if (button.dataset.chromeCommand === "desktop-toggle") button.hidden = !action || action.disabled;
       }
-      for (const button of previews) {
-        button.disabled = disabled;
-        button.setAttribute("aria-pressed", String(button.dataset.chromePreview === preview));
+      previewMode = previewPositions.includes(preview) ? preview : "off";
+      if (previewMode !== "off" && previewMode !== lastPreviewPosition) {
+        lastPreviewPosition = previewMode;
+        try { localStorage.setItem(previewPositionKey, previewMode); } catch {}
       }
+      previewDisabled = disabled;
+      updatePreviewControls();
       layoutSummary.setAttribute("aria-label", `窗格布局 · ${options.layout.selectedOptions[0]?.textContent ?? ""}`);
       layoutSummary.title = options.layout.selectedOptions[0]?.textContent ?? "";
       for (const { option, control } of layouts) {
         control.disabled = disabled;
         control.setAttribute("aria-pressed", String(option.value === options.layout.value));
       }
-      previewSummary.classList.toggle("is-on", preview !== "off");
       toolbarStatus.hidden = hiddenStatus;
     },
   };

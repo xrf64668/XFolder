@@ -59,33 +59,11 @@ func (b *Browser) FolderSizes(pane int, revision uint64, rows []int) (int64, err
 		if !expected.IsDir() {
 			continue
 		}
-		err = filepath.WalkDir(path, func(current string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if current == path {
-				info, err := entry.Info()
-				if err != nil {
-					return err
-				}
-				if !os.SameFile(expected, info) {
-					return fileops.ErrSourceChanged
-				}
-			} else if entry.Type().IsRegular() {
-				info, err := entry.Info()
-				if err != nil {
-					return err
-				}
-				size += info.Size()
-			}
-			return nil
-		})
+		result, err := cachedFolderSize(ctx, path, expected, ctx.Err)
 		if err != nil {
 			return 0, err
 		}
+		size += result.Bytes
 	}
 	return size, nil
 }

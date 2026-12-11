@@ -570,7 +570,7 @@ button:disabled .transfer-arrow { color: inherit; }
 .posix-mode { display: none; font-family: ui-monospace, monospace; }
 :root[data-platform="linux"] .posix-mode { display: block; }
 :root[data-platform="linux"] .pane { --columns: minmax(0, 1fr) 3.5rem 7rem 5.5rem; }
-.columns, .entry {
+.columns, .entry, .folder-size-overlay {
   display: grid;
   grid-template-columns: var(--columns);
   align-items: center;
@@ -807,6 +807,29 @@ button:disabled .transfer-arrow { color: inherit; }
 }
 .entry-with-disclosure > :is(.entry, .directory-tree-entry) { grid-area: 1 / 1 / 2 / -1; }
 .entry-with-disclosure > :is(.directory-branch, .archive-inline) { grid-column: 1 / -1; min-width: 0; }
+.folder-size-overlay { display: none; }
+.listing[data-view="list"] .folder-size-overlay {
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  z-index: 1;
+  pointer-events: none;
+}
+.folder-size-button {
+  grid-column: 2;
+  justify-self: end;
+  min-width: min(1.5rem, 100%);
+  min-height: min(1.5rem, var(--list-row));
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: .2rem;
+  background: transparent;
+  text-align: right;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.folder-size-button:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
 .entry-disclosure, .archive-inline { display: none; }
 .listing[data-view="list"] .entry-disclosure {
   display: grid;
@@ -1295,7 +1318,7 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 }
 
 
-.listing[data-view="list"] :is(.columns, .entry) {
+.listing[data-view="list"] :is(.columns, .entry, .folder-size-overlay) {
   grid-template-columns: minmax(0, 1fr) var(--file-size, 3.75rem) var(--file-modified, 7.25rem) var(--file-mode, 0px);
 }
 .listing[data-view="list"] .posix-mode,
@@ -1313,11 +1336,11 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 @supports (container-type: inline-size) {
   .pane { container-type: inline-size; }
   @container (max-width: 21rem) {
-    .listing[data-view="list"] :is(.columns, .entry) { --file-modified: 0px; }
+    .listing[data-view="list"] :is(.columns, .entry, .folder-size-overlay) { --file-modified: 0px; }
     .listing[data-view="list"] .modified-column { visibility: hidden; padding: 0; }
   }
   @container (max-width: 15rem) {
-    .listing[data-view="list"] :is(.columns, .entry) { --file-size: 0px; gap: .25rem; }
+    .listing[data-view="list"] :is(.columns, .entry, .folder-size-overlay) { --file-size: 0px; gap: .25rem; }
     .listing[data-view="list"] .size-column { visibility: hidden; padding: 0; }
     .pane-header { align-items: start; gap: .25rem; padding-inline: .5rem; flex-wrap: wrap; }
     .pane-tools { flex-wrap: wrap; }
@@ -1325,14 +1348,14 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
     .tab-bar { padding-inline: .375rem; }
   }
   @container (max-width: 14rem) {
-    .listing[data-view="list"] :is(.columns, .entry) { --file-mode: 0px; }
+    .listing[data-view="list"] :is(.columns, .entry, .folder-size-overlay) { --file-mode: 0px; }
     .listing[data-view="list"] .posix-mode { visibility: hidden; }
     .navigation-buttons button { padding-inline: .2rem; min-width: 1.35rem; }
   }
 }
 @supports not (container-type: inline-size) {
   @media (max-width: 63rem) {
-    .listing[data-view="list"] :is(.columns, .entry) { --file-modified: 0px; }
+    .listing[data-view="list"] :is(.columns, .entry, .folder-size-overlay) { --file-modified: 0px; }
     .listing[data-view="list"] .modified-column { visibility: hidden; padding: 0; }
   }
 }
@@ -1725,7 +1748,7 @@ body > .workspace { grid-row: 3; }
 .chrome-density { gap: .5rem; margin-inline-start: auto; }
 .chrome-density button { min-height: 1.375rem; font-size: .6875rem; }
 .pane-tools button { min-height: 1.5rem; padding-block: .15rem; }
-.listing[data-view="list"] :is(.columns, .entry) { padding-inline: var(--entry-inset) .75rem; }
+.listing[data-view="list"] :is(.columns, .entry, .folder-size-overlay) { padding-inline: var(--entry-inset) .75rem; }
 .listing .entry :is(.size-column, .modified-column) { font-variant-numeric: tabular-nums; }
 .listing[data-view="icons"] .entries { gap: .5rem; padding: .625rem; }
 .listing[data-view="icons"] .entry { border: 1px solid var(--line); border-radius: .25rem; }

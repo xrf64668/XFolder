@@ -34,6 +34,7 @@ const sharedPreview = createFilePreview(workspaceInspector);
 bindPreviewDivider(document.querySelector("#preview-divider"), workspaceInspector);
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 const sizeFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
+const folderSizeResults = new Map();
 const layoutPaneNames = {
   auto: ["左窗格", "右窗格"],
   single: ["窗格"],
@@ -477,6 +478,56 @@ function createPane(index) {
     else row.style.removeProperty("--rule-background");
   }
 
+  function createFolderSizeButton(view, entry, row, current) {
+    const overlay = document.createElement("div");
+    overlay.className = "folder-size-overlay";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "folder-size-button entry-detail size-column";
+    const key = JSON.stringify([view.path, entry.name, entry.modified]);
+    let calculating = false;
+    function show(result) {
+      const size = result ? formatSize(result.bytes) : "";
+      button.textContent = size || "—";
+      button.title = size ? `${entry.name} · ${size} · 点击更新` : "计算目录大小";
+      button.setAttribute("aria-label", size ? `${entry.name} 大小 ${size}，点击更新` : `计算 ${entry.name} 的大小`);
+    }
+    function cached() {
+      const result = folderSizeResults.get(key);
+      if (result && result.expiresAt > Date.now()) return result;
+      folderSizeResults.delete(key);
+    }
+    show(cached());
+    button.addEventListener("click", async () => {
+      if (calculating || !current()) return;
+      const result = cached();
+      if (result) { show(result); return; }
+      calculating = true;
+      button.setAttribute("aria-busy", "true");
+      button.textContent = "…";
+      button.title = "正在计算目录大小";
+      try {
+        const size = await window.go.main.Browser.FolderSize(index, view.revision, row);
+        if (!folderSizeResults.has(key) && folderSizeResults.size >= 256) {
+          folderSizeResults.delete(folderSizeResults.keys().next().value);
+        }
+        folderSizeResults.set(key, size);
+        if (current()) show(size);
+      } catch (error) {
+        if (current()) {
+          show();
+          button.title = String(error?.message ?? error);
+          onError(error);
+        }
+      } finally {
+        calculating = false;
+        button.removeAttribute("aria-busy");
+      }
+    });
+    overlay.append(button);
+    return overlay;
+  }
+
   function setSnapshot(next) {
     const listingTicket = ++listingVersion;
     clearExpandedSelection();
@@ -565,6 +616,10 @@ function createPane(index) {
           attachArchiveDisclosure(item, paneIndex, snapshot, index);
         } else if (!snapshot.missingPath && entry.directory && !entry.symlink && (display?.view || snapshot.viewMode || "list") === "list") {
           directoryTree.attach(item, [entry.name], snapshot.revision, () => listingVersion === listingTicket);
+          if (entry.hasInfo) {
+            size.textContent = "";
+            row.after(createFolderSizeButton(snapshot, entry, index, () => listingVersion === listingTicket && !element.hidden));
+          }
         }
         rows.append(item);
         buttons.push(row);

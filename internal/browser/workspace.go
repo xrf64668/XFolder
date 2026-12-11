@@ -53,6 +53,7 @@ type Operation struct {
 	FolderRow      *int           `json:"folderRow,omitempty"`
 	Row            int            `json:"row"`
 	Rows           []int          `json:"rows,omitempty"`
+	Parts          []string       `json:"parts,omitempty"`
 	Name           string         `json:"name"`
 	Template       string         `json:"template"`
 	Drop           *DropTarget    `json:"drop,omitempty"`
@@ -174,7 +175,9 @@ func (w *Workspace) Operate(ctx context.Context, operation Operation) OperationR
 	var requests []fileops.Request
 	var shelfSources []shelfRecord
 	var err error
-	if len(operation.Shelf) > 0 {
+	if len(operation.Shelf) > 0 && len(operation.Parts) > 0 {
+		err = errors.New("请选择一个操作来源")
+	} else if len(operation.Shelf) > 0 {
 		requests, shelfSources, err = w.shelfRequests(operation, result.Panes)
 	} else {
 		requests, err = operation.requests(result.Panes)
@@ -272,7 +275,7 @@ func (operation Operation) requests(panes []Snapshot) ([]fileops.Request, error)
 		return nil, errors.New("target folder changed; check the destination and try again")
 	}
 	if len(operation.Paths) > 0 {
-		if operation.Drop == nil || len(operation.Rows) != 0 {
+		if operation.Drop == nil || len(operation.Rows) != 0 || len(operation.Parts) != 0 {
 			return nil, errors.New("external paths require a drop destination")
 		}
 		requests := make([]fileops.Request, 0, len(operation.Paths))
@@ -301,6 +304,17 @@ func (operation Operation) requests(panes []Snapshot) ([]fileops.Request, error)
 	request := fileops.Request{Action: operation.Action, SourceDir: source.Path, NewName: operation.Name}
 	if transfer {
 		request.TargetDir = targetPath
+	}
+	if len(operation.Parts) != 0 {
+		if len(operation.Parts) < 2 || len(operation.Rows) != 0 || (!transfer && operation.Action != fileops.Rename) {
+			return nil, errors.New("无效的展开项操作")
+		}
+		path, info, err := expandedEntryPath(source, operation.Parts)
+		if err != nil {
+			return nil, err
+		}
+		request.SourceDir, request.Name, request.SourceInfo = filepath.Dir(path), filepath.Base(path), info
+		return []fileops.Request{request}, nil
 	}
 	if operation.Action == fileops.Mkdir || operation.Action == fileops.Create {
 		if operation.FolderRow != nil {

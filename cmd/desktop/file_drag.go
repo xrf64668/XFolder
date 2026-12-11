@@ -22,3 +22,14 @@ func (b *Browser) StartFileDrag(pane int, revision uint64, rows []int, sequence 
 	}
 	return startNativeFileDrag(paths, sequence)
 }
+
+func (b *Browser) StartExpandedFileDrag(pane int, revision uint64, parts []string, sequence int) (bool, error) {
+	if len(parts) < 2 || sequence <= 0 || sequence > 1<<31-1 {
+		return false, errors.New("拖放项目无效")
+	}
+	path, _, err := b.workspace.ExpandedEntryPath(pane, revision, parts)
+	if err != nil {
+		return false, err
+	}
+	return startNativeFileDrag([]string{path}, sequence)
+}

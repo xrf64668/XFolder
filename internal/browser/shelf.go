@@ -136,6 +136,20 @@ func (w *Workspace) ChangeShelf(action string, pane int, revision uint64, rows [
 	}
 }
 
+func (w *Workspace) AddExpandedToShelf(pane int, revision uint64, parts []string) ([]ShelfItem, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	view, err := w.checkPaneRevision(pane, revision)
+	if err != nil {
+		return nil, err
+	}
+	path, info, err := expandedEntryPath(view, parts)
+	if err != nil {
+		return nil, err
+	}
+	return w.addShelfRecords([]shelfRecord{{Path: path, info: info}})
+}
+
 func (w *Workspace) addShelfRecords(additions []shelfRecord) ([]ShelfItem, error) {
 	return w.updateShelf(func(items []shelfRecord) ([]shelfRecord, error) {
 		for _, item := range additions {

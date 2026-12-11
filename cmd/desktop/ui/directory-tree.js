@@ -1,6 +1,6 @@
 "use strict";
 
-function createDirectoryTree(pane, { read, open, select, preview, collapse }) {
+function createDirectoryTree(pane, { read, open, click, preview, collapse }) {
   const expanded = new Set();
   const rowsByButton = new WeakMap();
   let nextID = 0;
@@ -60,17 +60,19 @@ function createDirectoryTree(pane, { read, open, select, preview, collapse }) {
             const childParts = [...parts, entry.name];
             childButton.className = "directory-tree-entry entry-name";
             childButton.type = "button";
+            childButton.draggable = entry.hasInfo;
             childButton.title = entry.name;
             childButton.setAttribute("aria-pressed", "false");
             rowsByButton.set(childButton, { entry, parts: childParts });
             childIcon.className = `entry-icon ${fileKind(entry.name, entry.directory)}`;
             childIcon.classList.toggle("link", entry.symlink);
             childIcon.setAttribute("aria-hidden", "true");
+            childName.className = "file-name-label";
             childName.textContent = entry.name;
             childButton.append(childIcon, childName);
             childButton.addEventListener("click", event => {
               if (!current()) return;
-              select(entry, childParts, childButton);
+              click(event, entry, childParts, childButton);
               if (event.detail === 0) open(revision, childParts);
             });
             childButton.addEventListener("keydown", event => {

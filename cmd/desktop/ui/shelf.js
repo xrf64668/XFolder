@@ -71,7 +71,9 @@ function bindShelf(dialog, shelfButtons, { current, transfer, renamed }) {
   function request(action, source = {}, paths = []) {
     const task = queue.then(async () => {
       try {
-        const next = action ? await bridge().ChangeShelf(action, source.pane ?? 0, source.revision ?? 0, source.rows ?? [], paths)
+        const next = action === "add" && source.parts?.length
+          ? await bridge().AddExpandedToShelf(source.pane, source.revision, source.parts)
+          : action ? await bridge().ChangeShelf(action, source.pane ?? 0, source.revision ?? 0, source.rows ?? [], paths)
           : await bridge().ShelfItems();
         render(next);
         report("");

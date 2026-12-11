@@ -68,6 +68,7 @@ let savedWorkspaceNames = [];
 let folderDisplays = new Map();
 let draggedEntry;
 let fileDragSequence = 0;
+let renameClick;
 let sidebarBookmarks;
 const sidebarRename = document.querySelector("#sidebar-rename");
 const rightSidebar = document.querySelector("#right-sidebar");
@@ -136,6 +137,24 @@ function paneNavigationBusy() {
   return panes.slice(0, paneNames.length).some(pane => pane.getState().busy);
 }
 
+function isSlowRenameClick(event, row, wasSelected) {
+  const previous = renameClick;
+  renameClick = undefined;
+  if (event.detail !== 1 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
+  const elapsed = event.timeStamp - previous?.time;
+  if (wasSelected && previous?.row === row && elapsed >= 350 && elapsed <= 2000
+      && event.target.closest(".file-name-label")) return true;
+  renameClick = { row, time: event.timeStamp };
+  return false;
+}
+
+function paneItemPath(path, parts) {
+  if (!parts.length) return path;
+  const separator = document.documentElement.dataset.platform === "windows" ? "\\" : "/";
+  const root = path.endsWith(separator) ? path.slice(0, -1) : path;
+  return [root, ...parts].join(separator);
+}
+
 function updateCommands() {
   const source = panes[activePane]?.getState();
   if (!source) return;
@@ -170,11 +189,13 @@ function updateCommands() {
         });
     }
   }
+  const expanded = Boolean(source.previewSelection?.parts.length);
   for (const button of commandButtons) {
     const { operation } = button.dataset;
     const transfer = operation === "copy" || operation === "move";
     button.disabled = !source.snapshot || busy || source.searching || Boolean(source.snapshot.missingPath)
-      || (transfer && (!source.rows.length || !targets.length)) || (operation === "rename" && source.rows.length !== 1);
+      || (transfer && ((!source.rows.length && !expanded) || !targets.length))
+      || (operation === "rename" && source.rows.length !== 1 && !expanded);
     if (transfer) {
       const [target] = targets;
       button.querySelector(".command-label").textContent = `${operation === "copy" ? "复制" : "移动"}到${targets.length === 1 ? paneNames[target] : "窗格…"}`;
@@ -263,7 +284,11 @@ function createPane(index) {
   const directoryTree = createDirectoryTree(index, {
     read: (revision, parts) => window.go.main.Browser.ExpandedDirectory(index, revision, parts),
     open: openExpandedEntry,
-    select: selectExpandedEntry,
+    click(event, entry, parts, button) {
+      const wasSelected = expandedSelection?.button === button;
+      const selection = selectExpandedEntry(entry, parts, button);
+      if (selection && isSlowRenameClick(event, button, wasSelected && entry.hasInfo)) openOperation(index, "rename");
+    },
     preview(entry, parts, button) {
       const selection = selectExpandedEntry(entry, parts, button);
       if (selection) openFullFilePreview(selection);
@@ -306,6 +331,7 @@ function createPane(index) {
   function activate(persist = true) {
     if (element.hidden || (persist && layoutBusy)) return;
     const changed = activePane !== index;
+    if (changed) renameClick = undefined;
     activePane = index;
     workspace.querySelector(".pane.active")?.classList.remove("active");
     element.classList.add("active");
@@ -328,7 +354,7 @@ function createPane(index) {
   }
 
   function focusListing() {
-    const row = list.hidden ? element.querySelector(".search-result") : list.querySelector(".entry[tabindex='0']");
+    const row = list.hidden ? element.querySelector(".search-result") : expandedSelection?.button ?? list.querySelector(".entry[tabindex='0']");
     (row ?? listing).focus();
   }
 
@@ -601,6 +627,7 @@ function createPane(index) {
         icon.classList.add(kind);
         icon.classList.toggle("link", entry.symlink);
         icon.setAttribute("aria-hidden", "true");
+        name.className = "file-name-label";
         name.textContent = entry.name;
         name.title = entry.name;
         cell.append(icon, name);
@@ -803,9 +830,16 @@ function createPane(index) {
       if (action === "toggle-hidden") togglePaneHidden(index);
       else navigate(action);
     }
+    if (event.target.closest(".directory-tree-entry")) return;
     const row = event.target.closest(".entry");
-    if (row) selectRow(row, event.shiftKey ? "range" : event.metaKey || event.ctrlKey ? "toggle" : "single");
-    else if (listing.contains(event.target) && !event.target.closest("button, a, input, select, textarea")) listing.focus();
+    if (row) {
+      const wasSelected = marked.size === 1 && marked.has(Number(row.dataset.index));
+      selectRow(row, event.shiftKey ? "range" : event.metaKey || event.ctrlKey ? "toggle" : "single");
+      if (isSlowRenameClick(event, row, wasSelected)) openOperation(index, "rename");
+      return;
+    }
+    renameClick = undefined;
+    if (listing.contains(event.target) && !event.target.closest("button, a, input, select, textarea")) listing.focus();
   });
   tabs.addEventListener("keydown", event => {
     if (!snapshot || !event.target.matches("[role='tab']")) return;
@@ -816,6 +850,7 @@ function createPane(index) {
     navigate("select-tab", String(next)).then(() => tabs.querySelector("[aria-selected='true']")?.focus());
   });
   list.addEventListener("dblclick", event => {
+    renameClick = undefined;
     const row = event.target.closest(".entry");
     if (row) enterRow(row);
   });
@@ -825,20 +860,27 @@ function createPane(index) {
     }
   });
   list.addEventListener("dragstart", event => {
-    const row = event.target.closest(".entry[draggable='true']");
+    renameClick = undefined;
+    const row = event.target.closest(".entry[draggable='true'], .directory-tree-entry[draggable='true']");
     if (!row || busy) { event.preventDefault(); return; }
-    const entry = snapshot.entries[Number(row.dataset.index)];
-    const rowIndex = Number(row.dataset.index);
-    const rows = marked.has(rowIndex) ? entryOrder.filter(index => marked.has(index)) : [rowIndex];
-    const source = { pane: index, revision: snapshot.revision, row: rowIndex, rows, directory: rows.length === 1 && entry.directory };
+    const child = directoryTree.getRow(row);
+    const rowIndex = child ? -1 : Number(row.dataset.index);
+    const entry = child?.entry ?? snapshot.entries[rowIndex];
+    const rows = child ? [] : marked.has(rowIndex) ? entryOrder.filter(index => marked.has(index)) : [rowIndex];
+    if (child && !selectExpandedEntry(entry, child.parts, row)) { event.preventDefault(); return; }
+    const source = { pane: index, revision: snapshot.revision, row: rowIndex, rows,
+      directory: child ? entry.directory && !entry.symlink : rows.length === 1 && entry.directory };
+    if (child) Object.assign(source, { entry, parts: child.parts });
     draggedEntry = source;
     if (event.isTrusted && rows.length <= 4096 && document.documentElement.dataset.platform === "darwin") {
       event.preventDefault();
-      const root = snapshot.path.replace(/\/$/, "");
       source.native = true;
       source.sequence = ++fileDragSequence;
-      source.paths = rows.map(row => `${root}/${snapshot.entries[row].name}`);
-      window.go.main.Browser.StartFileDrag(index, snapshot.revision, rows, source.sequence).then(started => {
+      source.paths = child ? [paneItemPath(snapshot.path, child.parts)] : rows.map(row => paneItemPath(snapshot.path, [snapshot.entries[row].name]));
+      const api = window.go.main.Browser;
+      const start = child ? api.StartExpandedFileDrag(index, snapshot.revision, child.parts, source.sequence)
+        : api.StartFileDrag(index, snapshot.revision, rows, source.sequence);
+      start.then(started => {
         if (!started && draggedEntry === source) {
           finishFileDrag();
           status("拖放未启动，请重新拖动文件。", true);
@@ -852,7 +894,9 @@ function createPane(index) {
     event.dataTransfer.effectAllowed = "copyMove";
     event.dataTransfer.setData("application/x-xfolder-entry", "entry");
   });
+  list.addEventListener("contextmenu", () => { renameClick = undefined; });
   list.addEventListener("keydown", event => {
+    renameClick = undefined;
     if (event.defaultPrevented || (event.altKey && windowsKeys() && windowsNavigationKeys.has(event.key))) return;
     const row = event.target.closest(".entry");
     if (!row) return;
@@ -917,7 +961,9 @@ function createPane(index) {
       tabs.setAttribute("aria-label", `${label}标签页`);
       element.querySelector("[data-pane-position]").hidden = paneNames.length < 2;
     },
-    openAddressDrop: source => runNavigation(() => window.go.main.Browser.OpenAddressDrop(index, source.pane, source.revision, source.row), true),
+    openAddressDrop: source => runNavigation(() => source.parts?.length
+      ? window.go.main.Browser.OpenExpandedAddressDrop(index, source.pane, source.revision, source.parts)
+      : window.go.main.Browser.OpenAddressDrop(index, source.pane, source.revision, source.row), true),
     selectRow, configureBrowse,
     selectTreeRow(button) {
       const item = directoryTree.getRow(button);
@@ -995,29 +1041,35 @@ function openOperation(index, action, { drop, dragged, paths = [], shelfPaths = 
   if (layoutBusy || paneNavigationBusy() || (source.searching && !drop) || !source.snapshot || source.snapshot.missingPath
     || document.querySelector("dialog[open]:not(#servers[data-docked='true'])")) return;
   if (transfer && !target?.snapshot) return;
-  const rows = dragged?.rows ?? source.rows;
+  const selected = source.previewSelection;
+  let parts = dragged?.parts ?? [];
+  if (!dragged && !paths.length && (action === "rename" || transfer)) parts = selected?.parts ?? [];
+  const rows = dragged?.rows ?? (parts.length ? [] : source.rows);
   const row = rows[0] ?? -1;
   if (dragged && dragged.revision !== source.snapshot.revision) {
     panes[index].status("来源目录已变化，请重新拖放。", true);
     return;
   }
-  const entry = source.snapshot.entries[row];
+  const entry = parts.length ? (dragged?.entry ?? selected?.entry) : source.snapshot.entries[row];
   if (!entry && !paths.length && action !== "mkdir" && action !== "create") return;
-  if (action === "rename" && rows.length !== 1) return;
+  if (action === "rename" && !parts.length && rows.length !== 1) return;
   if (transfer && target.snapshot.missingPath) {
     panes[targets[0]].status("请先确认当前回退目录。", true);
     return;
   }
   const multiple = transfer || action === "remove" || action === "trash";
-  operation = { action, pane: index, sourceRevision: source.snapshot.revision, targetRevision: target?.snapshot.revision ?? 0, row, folderRow, rows: multiple && !paths.length ? rows : [], name: "", drop, paths: shelfPaths ? [] : paths, shelf: shelfPaths ? paths : [] };
+  operation = { action, pane: index, sourceRevision: source.snapshot.revision, targetRevision: target?.snapshot.revision ?? 0,
+    row, folderRow, rows: multiple && !paths.length ? rows : [], parts, name: "", drop,
+    paths: shelfPaths ? [] : paths, shelf: shelfPaths ? paths : [] };
   const needsName = action === "mkdir" || action === "rename" || action === "create";
   dialog.querySelector("h2").textContent = shelfPaths ? "暂存架传输" : drop ? "拖放文件" : operationLabels[action][0];
-  operationItem.textContent = paths.length ? paths.map(folderName).join("\n") : rows.map(i => source.snapshot.entries[i].name).join("\n");
+  operationItem.textContent = paths.length ? paths.map(folderName).join("\n")
+    : parts.length ? entry.name : rows.map(i => source.snapshot.entries[i].name).join("\n");
   operationItem.hidden = action === "mkdir" || action === "create";
   operationSourceLabel.textContent = needsName ? "位置" : "来源";
-  operationSource.textContent = paths.length ? paths.join("\n")
-    : folderRow === null ? source.snapshot.path : source.snapshot.path.replace(/[\\/]$/, "") +
-      (document.documentElement.dataset.platform === "windows" ? "\\" : "/") + source.snapshot.entries[folderRow].name;
+  const sourceParts = parts.length ? (needsName ? parts.slice(0, -1) : parts)
+    : folderRow === null ? [] : [source.snapshot.entries[folderRow].name];
+  operationSource.textContent = paths.length ? paths.join("\n") : paneItemPath(source.snapshot.path, sourceParts);
   operationTarget.textContent = drop?.path ?? target?.snapshot.path ?? "";
   operationTarget.parentElement.hidden = !transfer;
   const chooseTarget = !drop && targets.length > 1;
@@ -1065,6 +1117,7 @@ function openOperation(index, action, { drop, dragged, paths = [], shelfPaths = 
   confirmOperation.textContent = drop ? "确认" : operationLabels[action][0];
   cancelOperation.disabled = false;
   cancelOperation.textContent = "取消";
+  renameClick = undefined;
   dialog.showModal();
   if (needsName) {
     operationName.focus();
@@ -1881,8 +1934,7 @@ function expandedContextActions(index, selection) {
   if (!selection) return [];
   const pane = panes[index];
   const { snapshot, entry, parts } = selection;
-  const separator = document.documentElement.dataset.platform === "windows" ? "\\" : "/";
-  const pathname = [snapshot.path.replace(/[\\/]$/, ""), ...parts].join(separator);
+  const pathname = paneItemPath(snapshot.path, parts);
   const withRow = action => async () => {
     try {
       const found = await pane.revealTreeRow(snapshot.revision, parts);
@@ -1900,12 +1952,12 @@ function expandedContextActions(index, selection) {
       { label: "新建文件夹", run: withRow((_, folderRow) => openOperation(index, "mkdir", { folderRow })) },
       { label: "新建文件…", run: withRow((_, folderRow) => openOperation(index, "create", { folderRow })) },
     ] }] : []),
-    { label: "复制到窗格…", disabled: !transferTargets(index).length, run: withRow(() => openOperation(index, "copy")) },
-    { label: "移动到窗格…", disabled: !transferTargets(index).length, run: withRow(() => openOperation(index, "move")) },
-    { label: "重命名", run: withRow(() => openOperation(index, "rename")) },
+    { label: "复制到窗格…", disabled: !transferTargets(index).length, run: () => openOperation(index, "copy") },
+    { label: "移动到窗格…", disabled: !transferTargets(index).length, run: () => openOperation(index, "move") },
+    { label: "重命名", run: () => openOperation(index, "rename") },
     { label: "移至恢复区…", run: withRow(() => openOperation(index, "remove")) },
     ...(systemTrashAvailable ? [{ label: operationLabels.trash[0] + "…", run: withRow(() => openOperation(index, "trash")) }] : []),
-    { label: "加入暂存架", run: withRow((view, row) => addToShelf({ pane: index, revision: view.revision, rows: [row] })) },
+    { label: "加入暂存架", run: () => addToShelf({ pane: index, revision: snapshot.revision, parts }) },
     { label: "拷贝路径", run: () => window.runtime.ClipboardSetText(pathname).catch(error => pane.status(String(error), true)) },
     { label: "定位到所在文件夹", run: withRow() },
   ];
@@ -2341,9 +2393,10 @@ async function togglePaneHidden(index) {
 function commandOptions() {
   const index = activePane;
   const pane = panes[index];
-  const { snapshot, rows, busy, searching } = pane.getState();
+  const { snapshot, rows, busy, searching, previewSelection } = pane.getState();
   const unavailable = !snapshot || snapshot.missingPath || layoutBusy || busy;
-  const transferDisabled = unavailable || searching || !rows.length || !transferTargets(index).length;
+  const expanded = Boolean(previewSelection?.parts.length);
+  const transferDisabled = unavailable || searching || (!rows.length && !expanded) || !transferTargets(index).length;
   const command = (id, label, run, defaultKey, disabled = false, inputs = false) => ({ id, label, run, defaultKey, disabled, inputs });
   const operation = (id, label, key, disabled) => command(id, label, () => openOperation(index, id), key, disabled);
   return [
@@ -2367,7 +2420,7 @@ function commandOptions() {
     command("hidden", "切换隐藏项", () => togglePaneHidden(index), "Primary+Shift+Period", unavailable),
     operation("mkdir", "新建文件夹", "", unavailable),
     operation("create", "新建文件", "Primary+Shift+KeyN", unavailable),
-    operation("rename", "重命名", "", unavailable || rows.length !== 1),
+    operation("rename", "重命名", "", unavailable || (rows.length !== 1 && !expanded)),
     operation("remove", "移至恢复区", "", unavailable || !rows.length),
     ...(systemTrashAvailable ? [operation("trash", operationLabels.trash[0], "", unavailable || !rows.length)] : []),
     operation("copy", "复制到窗格", "Primary+Shift+KeyC", transferDisabled),
@@ -2411,7 +2464,7 @@ document.querySelector("#command-settings-open").addEventListener("click", comma
 function desktopActions() {
   const index = activePane;
   const pane = panes[index];
-  const { snapshot, rows, searching } = pane.getState();
+  const { snapshot, rows, searching, previewSelection } = pane.getState();
   const disabled = layoutChooser.disabled || Boolean(snapshot?.missingPath);
   const filesUnavailable = disabled || searching || !rows.length;
   const actions = new Map(commandOptions().map(action => [action.id, action]));
@@ -2429,7 +2482,8 @@ function desktopActions() {
   add("theme", "切换深浅色", () => saveBrowseOverrides({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), disabled);
   add("terminal", "在终端打开当前目录", () => window.go.main.Browser.OpenTool(index, snapshot.revision, -1, "terminal", browsePreferences.terminalApplication), disabled);
   add("rename-selection", "重命名…", () => rows.length > 1
-    ? openBatchRename(index, snapshot, rows, browsePreferences.advancedRename) : openOperation(index, "rename"), filesUnavailable);
+    ? openBatchRename(index, snapshot, rows, browsePreferences.advancedRename) : openOperation(index, "rename"),
+    disabled || searching || (!rows.length && !previewSelection?.parts.length));
   add("archive-selection", "压缩为 ZIP 或 7Z…", () => openArchive(index, snapshot, rows, false),
     filesUnavailable || rows.some(row => snapshot.entries[row].symlink));
   add("hash-selection", "文件哈希…", () => openHashes(index, snapshot.revision, rows),

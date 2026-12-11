@@ -38,6 +38,10 @@ func (w *Workspace) ExpandedEntryPath(index int, revision uint64, parts []string
 	if err != nil {
 		return "", nil, err
 	}
+	return expandedEntryPath(view, parts)
+}
+
+func expandedEntryPath(view Snapshot, parts []string) (string, os.FileInfo, error) {
 	root, err := os.OpenRoot(view.Path)
 	if err != nil {
 		return "", nil, err

@@ -98,6 +98,14 @@ func (w *Workspace) AddressChildren(index int, revision uint64, path string) ([]
 }
 
 func (w *Workspace) OpenAddressDrop(target, source int, revision uint64, row int) (Snapshot, error) {
+	return w.openAddressDrop(target, source, revision, row, nil)
+}
+
+func (w *Workspace) OpenExpandedAddressDrop(target, source int, revision uint64, parts []string) (Snapshot, error) {
+	return w.openAddressDrop(target, source, revision, -1, parts)
+}
+
+func (w *Workspace) openAddressDrop(target, source int, revision uint64, row int, parts []string) (Snapshot, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if target < 0 || target >= w.visiblePaneCount() {
@@ -107,10 +115,21 @@ func (w *Workspace) OpenAddressDrop(target, source int, revision uint64, row int
 	if err != nil {
 		return Snapshot{}, err
 	}
-	if row < 0 || row >= len(view.Entries) || !view.Entries[row].Directory {
+	var path string
+	if len(parts) != 0 {
+		resolved, info, err := expandedEntryPath(view, parts)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if info.IsDir() {
+			path = resolved
+		}
+	} else if row >= 0 && row < len(view.Entries) && view.Entries[row].Directory {
+		path = filepath.Join(view.Path, view.Entries[row].Name)
+	}
+	if path == "" {
 		return Snapshot{}, fmt.Errorf("drop a folder to open it")
 	}
-	path := filepath.Join(view.Path, view.Entries[row].Name)
 	if _, err := w.panes[target].selected().Apply(GoTo, path); err != nil {
 		return Snapshot{}, err
 	}

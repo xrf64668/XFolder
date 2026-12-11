@@ -173,6 +173,10 @@ func (b *Browser) OpenAddressDrop(target, source int, revision uint64, row int) 
 	return b.workspace.OpenAddressDrop(target, source, revision, row)
 }
 
+func (b *Browser) OpenExpandedAddressDrop(target, source int, revision uint64, parts []string) (browser.Snapshot, error) {
+	return b.workspace.OpenExpandedAddressDrop(target, source, revision, parts)
+}
+
 func (b *Browser) EditBookmark(path string, details browser.BookmarkDetails, before string) (browser.LibraryView, error) {
 	return b.workspace.EditBookmark(path, details, before)
 }
@@ -251,6 +255,10 @@ func (b *Browser) Library(action string, pane int, value string) (browser.Librar
 }
 
 func (b *Browser) ShelfItems() ([]browser.ShelfItem, error) { return b.workspace.ShelfItems() }
+
+func (b *Browser) AddExpandedToShelf(pane int, revision uint64, parts []string) ([]browser.ShelfItem, error) {
+	return b.workspace.AddExpandedToShelf(pane, revision, parts)
+}
 
 func (b *Browser) ChangeShelf(action string, pane int, revision uint64, rows []int, external []string) ([]browser.ShelfItem, error) {
 	if action == "drop" {

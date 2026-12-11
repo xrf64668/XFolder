@@ -404,7 +404,7 @@ func run(args []string) error {
 	titleBar := mac.TitleBarHiddenInset()
 	title, width, height, minWidth, minHeight := "XFolder", 1160, 720, 640, 500
 	if !secondary {
-		width, height = desktopStartupSize(width, height)
+		width, height = prepareDesktopStartup(title, width, height)
 	}
 	if spotlightWindow {
 		app.spotlightClient, err = connectSpotlightParent()

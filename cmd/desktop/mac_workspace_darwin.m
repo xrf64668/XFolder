@@ -2,6 +2,7 @@
 #import <CoreServices/CoreServices.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
+#include <math.h>
 #include <string.h>
 
 extern void xfolderDesktopDirectory(char *path);
@@ -9,14 +10,36 @@ extern void xfolderDesktopWorkspace(char *name);
 extern void xfolderDesktopCommand(char *id, char *folder);
 extern void xfolderGlobalCommand(int command);
 
-void xfolderDesktopStartupSize(int *width, int *height) {
+static NSRect desktopStartupFrame(NSRect available) {
+    const CGFloat margin = 24;
+    const CGFloat width = MIN(1680, MAX(1, floor(NSWidth(available) - margin)));
+    const CGFloat height = MIN(1050, MAX(1, floor(NSHeight(available) - margin)));
+    return NSMakeRect(NSMidX(available) - width / 2, NSMidY(available) - height / 2, width, height);
+}
+
+void xfolderPrepareDesktopStartup(const char *title, int *width, int *height) {
     @autoreleasepool {
-        NSScreen *screen = NSScreen.screens.firstObject;
-        if (!screen) return;
-        NSSize available = screen.visibleFrame.size;
-        const int margin = 32;
-        *width = MIN(1440, MAX(1, (int)available.width - margin));
-        *height = MIN(900, MAX(1, (int)available.height - margin));
+        NSScreen *initialScreen = NSScreen.screens.firstObject;
+        NSRect available = initialScreen ? initialScreen.visibleFrame : NSZeroRect;
+        if (!NSIsEmptyRect(available)) {
+            NSRect frame = desktopStartupFrame(available);
+            *width = (int)NSWidth(frame);
+            *height = (int)NSHeight(frame);
+        }
+
+        // Use the window's screen after Wails applies its initial placement.
+        NSString *mainTitle = [NSString stringWithUTF8String:title];
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        __block id observer = nil;
+        observer = [center addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil
+            usingBlock:^(NSNotification *notification) {
+                NSWindow *window = notification.object;
+                if (![window.title isEqualToString:mainTitle] || !(window.styleMask & NSWindowStyleMaskResizable)) return;
+                [center removeObserver:observer];
+                NSScreen *screen = window.screen ?: NSScreen.mainScreen;
+                NSRect visible = screen ? screen.visibleFrame : NSZeroRect;
+                if (!NSIsEmptyRect(visible)) [window setFrame:desktopStartupFrame(visible) display:YES];
+            }];
     }
 }
 

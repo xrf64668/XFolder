@@ -3,7 +3,7 @@ package main
 /*
 #cgo LDFLAGS: -framework CoreServices
 #include <stdlib.h>
-void xfolderDesktopStartupSize(int *width, int *height);
+void xfolderPrepareDesktopStartup(const char *title, int *width, int *height);
 void xfolderDesktopLayer(int enabled, const char *folder, int icons, int clickToShow);
 void xfolderTouchBar(int enabled, int customize);
 void xfolderDesktopWorkspaces(const char *names);
@@ -21,9 +21,11 @@ import (
 	"unsafe"
 )
 
-func desktopStartupSize(width, height int) (int, int) {
+func prepareDesktopStartup(title string, width, height int) (int, int) {
+	value := C.CString(title)
+	defer C.free(unsafe.Pointer(value))
 	w, h := C.int(width), C.int(height)
-	C.xfolderDesktopStartupSize(&w, &h)
+	C.xfolderPrepareDesktopStartup(value, &w, &h)
 	return int(w), int(h)
 }
 

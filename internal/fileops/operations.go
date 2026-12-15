@@ -40,6 +40,7 @@ type Result struct {
 	Destination  string    `json:"destination"`
 	RecoveryPath string    `json:"recoveryPath"`
 	StagePath    string    `json:"stagePath"`
+	Skipped      int       `json:"skipped,omitempty"`
 	Undo         *UndoItem `json:"-"`
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"os"
@@ -10,6 +11,45 @@ import (
 
 	"xfolder/internal/browser"
 )
+
+func TestSkippedArchiveEntriesKeepOriginal(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data bytes.Buffer
+	writer := tar.NewWriter(&data)
+	for _, h := range []tar.Header{{Name: "file", Typeflag: tar.TypeReg}, {Name: "pipe", Typeflag: tar.TypeFifo}} {
+		if err := writer.WriteHeader(&h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "files.tar")
+	if err := os.WriteFile(src, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := browser.NewWorkspace([2]string{root, root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := Browser{workspace: workspace}
+	view, err := workspace.Navigate(0, browser.Refresh, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := app.ExtractArchive(0, view.Revision, 0, "files", nil, "", "", true)
+	if err != nil || result.Skipped != 1 || result.RecoveryNotice == "" || result.Recovered != 0 {
+		t.Fatalf("extraction result %+v, %v", result, err)
+	}
+	for _, file := range []string{src, filepath.Join(root, "files", "file")} {
+		if _, err := os.Stat(file); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 func TestExtractArchivesToFoldersContinuesAfterFailures(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())

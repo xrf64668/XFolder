@@ -846,6 +846,7 @@ button:disabled .transfer-arrow { color: inherit; }
   cursor: pointer;
 }
 .folder-size-button:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
+.folder-size-button[aria-busy="true"] { color: var(--accent); cursor: progress; }
 .entry-disclosure, .archive-inline { display: none; }
 .listing[data-view="list"] .entry-disclosure {
   display: grid;

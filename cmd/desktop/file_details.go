@@ -30,9 +30,9 @@ func (b *Browser) PaneSpace(pane int, revision uint64) (uint64, error) {
 	return availableBytes(path)
 }
 
-func (b *Browser) FolderSizes(pane int, revision uint64, rows []int) (int64, error) {
+func (b *Browser) FolderSizes(pane int, revision uint64, rows []int) (folderSizeResult, error) {
 	if pane < 0 || pane >= len(b.sizes) {
-		return 0, errors.New("unknown pane")
+		return folderSizeResult{}, errors.New("unknown pane")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &searchJob{cancel: cancel}
@@ -50,20 +50,21 @@ func (b *Browser) FolderSizes(pane int, revision uint64, rows []int) (int64, err
 		}
 		b.mu.Unlock()
 	}()
-	var size int64
+	var size folderSizeResult
 	for _, row := range rows {
 		path, expected, err := b.workspace.SelectedPath(pane, revision, row)
 		if err != nil {
-			return 0, err
+			return folderSizeResult{}, err
 		}
 		if !expected.IsDir() {
 			continue
 		}
-		result, err := cachedFolderSize(ctx, path, expected, ctx.Err)
+		result, err := cachedFolderSize(ctx, path, expected, ctx.Err, nil)
 		if err != nil {
-			return 0, err
+			return folderSizeResult{}, err
 		}
-		size += result.Bytes
+		size.Bytes += result.Bytes
+		size.Skipped += result.Skipped
 	}
 	return size, nil
 }

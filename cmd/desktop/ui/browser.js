@@ -35,6 +35,10 @@ bindPreviewDivider(document.querySelector("#preview-divider"), workspaceInspecto
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 const sizeFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
 const folderSizeResults = new Map();
+const folderSizeProgress = new Map();
+window.runtime.EventsOn("xfolder:folder-size", (pane, revision, row, bytes) => {
+  folderSizeProgress.get(`${pane}/${revision}/${row}`)?.(bytes);
+});
 const layoutPaneNames = {
   auto: ["左窗格", "右窗格"],
   single: ["窗格"],
@@ -365,8 +369,8 @@ function createPane(index) {
       return sum + (entry.hasInfo && !entry.directory ? entry.size : 0);
     }, expandedEntry?.hasInfo && !expandedEntry.directory ? expandedEntry.size : 0);
     const selectedCount = marked.size + Number(Boolean(expandedEntry));
-    const total = size + (folderSize ?? 0);
-    const sizeLabel = sizePending ? " · 正在计算大小…" : total || folderSize !== undefined ? ` · ${formatSize(total)}` : "";
+    const total = size + (folderSize?.bytes ?? 0);
+    const sizeLabel = sizePending ? " · 正在计算大小…" : total || folderSize !== undefined ? ` · ${folderSize?.skipped ? "≥ " : ""}${formatSize(total)}` : "";
     const capacity = freeSpace === undefined ? "" : ` · ${formatSize(freeSpace)} 可用`;
     count.textContent = `${snapshot.entries.length} 项${selectedCount ? ` · 已选 ${selectedCount} 项` : ""}${sizeLabel}${capacity}`;
   }
@@ -400,7 +404,9 @@ function createPane(index) {
       return;
     }
     api.FolderSizes(index, snapshot.revision, folders).then(size => {
-      if (ticket === sizeGeneration) folderSize = size;
+      if (ticket !== sizeGeneration) return;
+      folderSize = size;
+      if (size.skipped) count.title = `已跳过 ${size.skipped} 个无法读取的目录`;
     }).catch(error => {
       if (ticket === sizeGeneration) count.title = String(error?.message ?? error);
     }).finally(() => {
@@ -513,10 +519,11 @@ function createPane(index) {
     const key = JSON.stringify([view.path, entry.name, entry.modified]);
     let calculating = false;
     function show(result) {
-      const size = result ? formatSize(result.bytes) : "";
+      const size = result ? (result.skipped ? "≥ " : "") + formatSize(result.bytes) : "";
       button.textContent = size || "—";
-      button.title = size ? `${entry.name} · ${size} · 点击更新` : "计算目录大小";
-      button.setAttribute("aria-label", size ? `${entry.name} 大小 ${size}，点击更新` : `计算 ${entry.name} 的大小`);
+      const note = result?.skipped ? ` · 已跳过 ${result.skipped} 个无法读取的目录` : "";
+      button.title = size ? `${entry.name} · ${size}${note} · 点击更新` : "计算目录大小";
+      button.setAttribute("aria-label", size ? `${entry.name} 大小 ${size}${note}，点击更新` : `计算 ${entry.name} 的大小`);
     }
     function cached() {
       const result = folderSizeResults.get(key);
@@ -530,8 +537,15 @@ function createPane(index) {
       if (result) { show(result); return; }
       calculating = true;
       button.setAttribute("aria-busy", "true");
-      button.textContent = "…";
-      button.title = "正在计算目录大小";
+      button.textContent = "排队中";
+      button.title = "等待计算目录大小";
+      const job = `${paneIndex}/${view.revision}/${row}`;
+      const updateProgress = bytes => {
+        if (!current()) return;
+        button.textContent = bytes ? `≥ ${formatSize(bytes)}` : "计算中";
+        button.title = `正在计算 ${entry.name}，已统计 ${formatSize(bytes)}`;
+      };
+      folderSizeProgress.set(job, updateProgress);
       try {
         const size = await window.go.main.Browser.FolderSize(index, view.revision, row);
         if (!folderSizeResults.has(key) && folderSizeResults.size >= 256) {
@@ -546,6 +560,7 @@ function createPane(index) {
           onError(error);
         }
       } finally {
+        if (folderSizeProgress.get(job) === updateProgress) folderSizeProgress.delete(job);
         calculating = false;
         button.removeAttribute("aria-busy");
       }
@@ -645,7 +660,7 @@ function createPane(index) {
           directoryTree.attach(item, [entry.name], snapshot.revision, () => listingVersion === listingTicket);
           if (entry.hasInfo) {
             size.textContent = "";
-            row.after(createFolderSizeButton(snapshot, entry, index, () => listingVersion === listingTicket && !element.hidden));
+            row.after(createFolderSizeButton(snapshot, entry, index, () => listingVersion === listingTicket));
           }
         }
         rows.append(item);
@@ -1633,10 +1648,11 @@ function refreshArchivePanes() {
 async function archiveFinished(index, result, message = `已写入 ${result.destination}`) {
   await refreshArchivePanes();
   const messages = [message];
+  if (result.skipped) messages.unshift(`已跳过 ${result.skipped} 个特殊条目或无法还原的链接`);
   if (result.recovered) messages.push(`已将 ${result.recovered} 项原件移至恢复区`);
   if (result.recoveryNotice) messages.push(result.recoveryNotice);
   if (result.recoveryError) messages.push(`归档已保存，原件处理未完成：${result.recoveryError}`);
-  panes[index].status(messages.join(" · "), Boolean(result.recoveryError));
+  panes[index].status(messages.join(" · "), Boolean(result.skipped || result.recoveryError));
 }
 let extractingArchive = false;
 async function runDirectExtraction(index, message, run) {
@@ -1674,16 +1690,17 @@ function extractArchivesToFolders(index, snapshot, rows) {
   return runDirectExtraction(index, `正在解压 ${rows.length} 个压缩包…`, async (api, pane) => {
     const { revision, entries } = snapshot;
     const targets = rows.map(row => ({ row, folder: archiveFolderName(entries[row].name) }));
-    const { completed, failures } = await api.ExtractArchivesToFolders(index, revision, targets);
+    const { completed, failures, skipped } = await api.ExtractArchivesToFolders(index, revision, targets);
     if (completed) await refreshArchivePanes();
     const failed = failures ?? [];
     const remaining = rows.length - completed - failed.length;
     const summary = [`已解压 ${completed} 个压缩包`];
+    if (skipped) summary.push(`已跳过 ${skipped} 个特殊条目或无法还原的链接`);
     if (failed.length) summary.push(`失败 ${failed.length} 个`);
     if (remaining) summary.push(`未处理 ${remaining} 个`);
     const message = summary.join(" · ");
     const details = failed.map(item => `${entries[item.row].name}：${item.error}`);
-    pane.status(message, failed.length > 0 || remaining > 0, [message, ...details].join("\n"));
+    pane.status(message, failed.length > 0 || remaining > 0 || skipped > 0, [message, ...details].join("\n"));
   });
 }
 function directArchiveActions(index, snapshot, row, parts = []) {

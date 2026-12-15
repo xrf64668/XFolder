@@ -16,9 +16,12 @@ import (
 var ErrArchivePassword = errors.New("archive password is required or incorrect")
 
 type ArchiveItem struct {
-	Name      string `json:"name"`
-	Directory bool   `json:"directory"`
-	Size      uint64 `json:"size"`
+	Name       string `json:"name"`
+	Directory  bool   `json:"directory"`
+	Size       uint64 `json:"size"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	LinkTarget string `json:"linkTarget,omitempty"`
 }
 
 type ArchiveExtraction struct {

@@ -334,9 +334,9 @@ function bindFullFilePreview(dialog) {
       if (kind === "hex") {
         result = { text: artwork.querySelector("pre")?.textContent, source: "当前十六进制页" };
       } else if (kind === "archive") {
-        const items = await api().PreviewArchive(pane, snapshot.revision, row, parts);
+        const items = await api().PreviewArchive(pane, snapshot.revision, row, parts, 10000);
         const names = (items ?? []).slice(0, 10000).map(item => item.name + (item.directory ? "/" : ""));
-        result = { text: names.join("\n"), source: "归档目录", truncated: items?.length > names.length };
+        result = { text: names.join("\n"), source: "归档目录", truncated: Boolean(items?.at(-1)?.truncated) || items?.length > names.length };
       } else {
         const position = artwork.querySelector("video")?.currentTime ?? -1;
         result = await api().ExtractPreviewText(pane, snapshot.revision, row, position, parts);

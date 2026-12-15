@@ -42,6 +42,7 @@ type ArchiveFolderFailure struct {
 
 type ArchiveBatchResult struct {
 	Completed int                    `json:"completed"`
+	Skipped   int                    `json:"skipped,omitempty"`
 	Failures  []ArchiveFolderFailure `json:"failures"`
 }
 
@@ -96,7 +97,7 @@ func (b *Browser) ListArchive(pane int, revision uint64, row int, password, pres
 	return items, err
 }
 
-func (b *Browser) PreviewArchive(pane int, revision uint64, row int, parts []string) ([]fileops.ArchiveItem, error) {
+func (b *Browser) PreviewArchive(pane int, revision uint64, row int, parts []string, limit int) ([]fileops.ArchiveItem, error) {
 	if pane < 0 || pane >= len(b.archivePreviews) {
 		return nil, errors.New("invalid archive preview pane")
 	}
@@ -120,7 +121,7 @@ func (b *Browser) PreviewArchive(pane int, revision uint64, row int, parts []str
 	if err != nil {
 		return nil, err
 	}
-	return fileops.ListArchive(ctx, fileops.LocalItem{Path: path, Info: info})
+	return fileops.PreviewArchive(ctx, fileops.LocalItem{Path: path, Info: info}, min(10000, max(1, limit)))
 }
 
 func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string, items []string, password, preset string, recoverSource bool) (ArchiveResult, error) {
@@ -142,6 +143,10 @@ func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string
 	result.Result = extracted.Result
 	if err != nil || !recoverSource || len(items) != 0 {
 		return result, err
+	}
+	if result.Skipped > 0 {
+		result.RecoveryNotice = "已保留原压缩包"
+		return result, nil
 	}
 	split, checkErr := archiveHasVolumeSiblings(source.Path)
 	if checkErr != nil {
@@ -197,7 +202,11 @@ func (b *Browser) ExtractArchivesToFolders(pane int, revision uint64, targets []
 		}
 		job := jobs[i]
 		if job.err == nil {
-			_, job.err = b.extractArchiveSourceDirect(ctx, job.source, &target.Folder, "")
+			var extracted fileops.Result
+			extracted, job.err = b.extractArchiveSourceDirect(ctx, job.source, &target.Folder, "")
+			if job.err == nil {
+				result.Skipped += extracted.Skipped
+			}
 		}
 		if job.err != nil {
 			result.Failures = append(result.Failures, ArchiveFolderFailure{Row: target.Row, Error: job.err.Error()})

@@ -8,15 +8,42 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
 func ListArchive(ctx context.Context, source LocalItem) ([]ArchiveItem, error) {
 	return ListProtectedArchive(ctx, source, "")
+}
+
+// PreviewArchive stops after one extra member so the UI can indicate truncation
+// without decompressing a multi-gigabyte tar stream just to display its prefix.
+func PreviewArchive(ctx context.Context, source LocalItem, limit int) ([]ArchiveItem, error) {
+	limit = max(1, limit)
+	lower := strings.ToLower(source.Path)
+	if sevenZipFormat(source.Path) || strings.HasSuffix(lower, ".zip") {
+		return ListArchive(ctx, source)
+	}
+	stop := errors.New("preview complete")
+	items := make([]ArchiveItem, 0)
+	err := walkArchive(ctx, source, func(item ArchiveItem, _ io.Reader) error {
+		items = append(items, item)
+		if len(items) > limit {
+			return stop
+		}
+		return nil
+	})
+	if errors.Is(err, stop) || (errors.Is(err, context.DeadlineExceeded) && len(items) > 0) {
+		if len(items) > limit {
+			items = items[:limit]
+		}
+		items[len(items)-1].Truncated = true
+		return items, nil
+	}
+	return items, err
 }
 
 func ListProtectedArchive(ctx context.Context, source LocalItem, password string) ([]ArchiveItem, error) {
@@ -64,7 +91,9 @@ func extractProtectedArchive(ctx context.Context, source LocalItem, directory st
 		result, err := extractZIP(ctx, source, directory, output, selection)
 		return ArchiveExtraction{Result: result}, err
 	}
+	skipped := 0
 	result, err := unpackArchive(ctx, directory, output, func(root *os.Root) error {
+		var links []ArchiveItem
 		selected := make(map[string]bool, len(selection))
 		found := make(map[string]bool, len(selection))
 		for _, name := range selection {
@@ -75,7 +104,19 @@ func extractProtectedArchive(ctx context.Context, source LocalItem, directory st
 				found[item.Name] = true
 			}
 			if len(selected) == 0 || containsArchiveItem(item.Name, selected) {
-				return extractArchiveItem(ctx, root, item, input)
+				switch item.Kind {
+				case "symlink", "hardlink":
+					// All destination parents must be real directories before
+					// creating any links, including for link-only subtrees.
+					if err := root.MkdirAll(filepath.Dir(filepath.FromSlash(item.Name)), 0700); err != nil {
+						return err
+					}
+					links = append(links, item)
+				case "special":
+					skipped++
+				default:
+					return extractArchiveItem(ctx, root, item, input)
+				}
 			}
 			return nil
 		}); err != nil {
@@ -84,8 +125,35 @@ func extractProtectedArchive(ctx context.Context, source LocalItem, directory st
 		if len(found) != len(selected) {
 			return errors.New("archive selection changed")
 		}
+		// Resolve forward references after regular files have been written.
+		// Bound retries for cycles and long chains in untrusted archives.
+		for pass := 0; len(links) > 0 && pass < 8; pass++ {
+			pending := links[:0]
+			for _, link := range links {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				err := extractTarLink(root, link)
+				switch {
+				case err == nil:
+				case errors.Is(err, os.ErrNotExist):
+					pending = append(pending, link)
+				case errors.Is(err, os.ErrInvalid), errors.Is(err, os.ErrPermission), errors.Is(err, errors.ErrUnsupported):
+					skipped++
+				default:
+					return fmt.Errorf("无法还原链接 %q: %w", link.Name, err)
+				}
+			}
+			resolved := len(pending) < len(links)
+			links = pending
+			if !resolved {
+				break
+			}
+		}
+		skipped += len(links)
 		return nil
 	})
+	result.Skipped = skipped
 	return ArchiveExtraction{Result: result}, err
 }
 
@@ -222,16 +290,66 @@ func walkTar(ctx context.Context, reader *tar.Reader, handle func(ArchiveItem, i
 		if err := validateArchiveName(name); err != nil {
 			return err
 		}
-		mode := entry.FileInfo().Mode()
-		if entry.Typeflag != tar.TypeReg && entry.Typeflag != tar.TypeRegA && entry.Typeflag != tar.TypeDir {
-			return fmt.Errorf("unsupported archive item %q", entry.Name)
-		}
-		if seen[name] || mode&fs.ModeSymlink != 0 {
-			return fmt.Errorf("unsupported or duplicate archive item %q", entry.Name)
+		if seen[name] {
+			return fmt.Errorf("duplicate archive item %q", name)
 		}
 		seen[name] = true
-		if err := handle(ArchiveItem{Name: name, Directory: mode.IsDir(), Size: uint64(entry.Size)}, reader); err != nil {
+		item := ArchiveItem{Name: name, Directory: entry.Typeflag == tar.TypeDir, Size: uint64(entry.Size)}
+		switch entry.Typeflag {
+		case tar.TypeReg, tar.TypeRegA, tar.TypeDir:
+		case tar.TypeSymlink:
+			item.Kind, item.LinkTarget = "symlink", entry.Linkname
+		case tar.TypeLink:
+			item.Kind, item.LinkTarget = "hardlink", entry.Linkname
+		case tar.TypeBlock, tar.TypeChar, tar.TypeFifo:
+			item.Kind = "special"
+		default:
+			return fmt.Errorf("unsupported archive item %q", entry.Name)
+		}
+		if err := handle(item, reader); err != nil {
 			return err
 		}
 	}
+}
+
+// Only link to existing extracted entries. Absolute paths in a filesystem
+// archive refer to its own root, never the host's filesystem.
+func extractTarLink(root *os.Root, item ArchiveItem) error {
+	target := item.LinkTarget
+	if target == "" || strings.ContainsAny(target, "\\:") {
+		return os.ErrInvalid
+	}
+	if path.IsAbs(target) {
+		target = strings.TrimPrefix(path.Clean(target), "/")
+	} else if item.Kind == "symlink" {
+		target = path.Join(path.Dir(item.Name), target)
+	} else {
+		target = path.Clean(target)
+	}
+	if err := validateArchiveName(target); err != nil {
+		return os.ErrInvalid
+	}
+	dst, err := filepath.Localize(item.Name)
+	if err != nil {
+		return err
+	}
+	src, err := filepath.Localize(target)
+	if err != nil {
+		return err
+	}
+	info, err := root.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if item.Kind == "hardlink" {
+		if !info.Mode().IsRegular() {
+			return os.ErrInvalid
+		}
+		return root.Link(src, dst)
+	}
+	relative, err := filepath.Rel(filepath.Dir(dst), src)
+	if err != nil {
+		return err
+	}
+	return root.Symlink(relative, dst)
 }

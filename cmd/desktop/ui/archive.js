@@ -11,21 +11,28 @@ function archiveFolderName(name) {
   return !base.trim() || base === "." || base === ".." ? "解压内容" : base;
 }
 
-async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback, openMembers, parts = [] } = {}) {
+function archiveMemberName(item) {
+  if (item.directory) return item.name + "/";
+  if (item.kind === "special") return item.name + " · 特殊条目，解压时跳过";
+  if (item.linkTarget) return `${item.name} → ${item.linkTarget}`;
+  return item.name;
+}
+
+async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = 300, fallback, openMembers, parts = [] } = {}) {
   const name = parts.at(-1) ?? snapshot.entries[index].name;
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.textContent = "正在读取归档…";
   container.replaceChildren(status);
   try {
-    const items = await window.go.main.Browser.PreviewArchive(pane, snapshot.revision, index, parts);
+    const items = await window.go.main.Browser.PreviewArchive(pane, snapshot.revision, index, parts, limit);
     if (!current()) return;
     const list = document.createElement("ul");
     list.setAttribute("aria-label", `${name} 内容`);
     for (const entry of (items ?? []).slice(0, limit)) {
       const row = document.createElement("li");
-      row.textContent = entry.directory ? `${entry.name}/` : entry.name;
-      if (!entry.directory) {
+      row.textContent = archiveMemberName(entry);
+      if (!entry.directory && !entry.kind) {
         const size = document.createElement("small");
         size.textContent = formatSize(entry.size);
         row.append(size);
@@ -34,9 +41,11 @@ async function renderArchiveMembers(container, pane, snapshot, index, current, {
     }
     if (list.children.length) {
       container.replaceChildren(list);
-      if (items.length > limit) {
+      if (items.length > limit || items.at(-1)?.truncated) {
         const remaining = document.createElement("small");
-        remaining.textContent = `显示前 ${limit} 项，共 ${items.length} 项`;
+        remaining.textContent = items.at(-1)?.truncated
+          ? `仅预览前 ${list.children.length} 项`
+          : `显示前 ${limit} 项，共 ${items.length} 项`;
         container.append(remaining);
       }
     } else {
@@ -201,6 +210,52 @@ function bindArchiveDialog(dialog, onFinished, onError) {
   let generation = 0;
   let managingPasswords = false;
   let opening = false;
+  const pageSize = 300;
+  let members = [];
+  let offset = 0;
+  const selectedNames = new Set();
+  const pager = document.createElement("div");
+  const previous = document.createElement("button");
+  const next = document.createElement("button");
+  const range = document.createElement("span");
+  previous.type = next.type = "button";
+  previous.textContent = "上一页";
+  next.textContent = "下一页";
+  pager.append(previous, range, next);
+  pager.hidden = true;
+  rows.after(pager);
+  previous.addEventListener("click", () => renderPage(offset - pageSize));
+  next.addEventListener("click", () => renderPage(offset + pageSize));
+
+  function renderPage(start) {
+    offset = start;
+    const end = Math.min(start + pageSize, members.length);
+    pager.hidden = members.length <= pageSize;
+    previous.disabled = start === 0;
+    next.disabled = end === members.length;
+    range.textContent = ` ${start + 1}–${end} / ${members.length} `;
+    const page = document.createDocumentFragment();
+    for (const item of members.slice(start, end)) {
+      const label = document.createElement("label");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = item.name;
+      check.checked = selectedNames.has(item.name);
+      const text = document.createElement("span");
+      text.textContent = archiveMemberName(item) + (item.size ? ` · ${formatSize(item.size)}` : "");
+      label.append(check, text);
+      page.append(label);
+    }
+    rows.replaceChildren(page);
+    rows.scrollTop = 0;
+  }
+
+  function clearMembers() {
+    members = [];
+    selectedNames.clear();
+    pager.hidden = true;
+    rows.replaceChildren();
+  }
 
   function feedback(text = "", failed = false) {
     status.textContent = text;
@@ -208,14 +263,16 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     status.classList.toggle("error", failed);
   }
   function selectionChanged() {
-    const selected = rows.querySelectorAll("input:checked").length;
-    selectAll.checked = selected > 0 && selected === rows.childElementCount;
+    const selected = selectedNames.size;
+    selectAll.checked = selected > 0 && selected === members.length;
     selectAll.indeterminate = selected > 0 && !selectAll.checked;
     const partial = selected > 0 && !selectAll.checked;
     apply.textContent = partial ? `提取 ${selected} 项` : "解压全部";
     recoverExtracted.disabled = partial;
   }
   function selectArchiveMembers(checked) {
+    selectedNames.clear();
+    if (checked) for (const item of members) selectedNames.add(item.name);
     for (const input of rows.querySelectorAll("input")) input.checked = checked;
     selectionChanged();
   }
@@ -244,6 +301,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     generation++;
+    clearMembers();
     password.value = "";
     passwordName.value = "";
     preset.value = "";
@@ -303,7 +361,11 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     await loadPasswords(ticket);
     if (dialog.open && ticket === generation) feedback("已删除已保存密码");
   }));
-  rows.addEventListener("change", selectionChanged);
+  rows.addEventListener("change", event => {
+    if (event.target.checked) selectedNames.add(event.target.value);
+    else selectedNames.delete(event.target.value);
+    selectionChanged();
+  });
   external.addEventListener("click", () => {
     const { pane, revision, indices } = selection;
     bridge().OpenSelected(pane, revision, indices[0]).catch(error => feedback(String(error), true));
@@ -320,7 +382,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     feedback("正在处理…");
     try {
       const result = browsing
-        ? await bridge().ExtractArchive(pane, revision, indices[0], name, selectAll.checked ? [] : [...rows.querySelectorAll("input:checked")].map(input => input.value), password.value, preset.value, !recoverExtracted.disabled && recoverExtracted.checked)
+        ? await bridge().ExtractArchive(pane, revision, indices[0], name, selectAll.checked ? [] : [...selectedNames], password.value, preset.value, !recoverExtracted.disabled && recoverExtracted.checked)
         : await bridge().CreateArchive(pane, revision, indices, name, {
           ...Object.fromEntries(["ignoreHidden", "ignoreTemporary", "omitRoot", "recoverCreatedSources"].map(key => [key, form.elements[key].checked])),
           password: password.value, volumeMiB: Number(form.elements.volumeMiB.value), directory: directory.value.trim(),
@@ -392,7 +454,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     unlockPassword.hidden = true;
     archivePasswordOptions(preset, [], "手动输入", defaultPassword);
     passwordCatalog.hidden = !defaultPassword;
-    rows.replaceChildren();
+    clearMembers();
     source.textContent = indices.length === 1 ? entry.name : `${indices.length} 个项目`;
     dialog.querySelector("h2").textContent = browsing ? "浏览与解压" : "创建 ZIP 或 7Z";
     form.elements.destination.value = name;
@@ -416,23 +478,15 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     working = true;
     passwordControls();
     close.textContent = "取消";
-    rows.replaceChildren();
+    clearMembers();
     selectionChanged();
     apply.disabled = reload.disabled = true;
     feedback("正在读取目录…");
     try {
       const items = await bridge().ListArchive(pane, revision, indices[0], password.value, preset.value);
       if (ticket !== generation) return;
-      for (const item of items) {
-        const label = document.createElement("label");
-        const check = document.createElement("input");
-        check.type = "checkbox";
-        check.value = item.name;
-        const text = document.createElement("span");
-        text.textContent = item.directory ? item.name + "/" : item.size ? `${item.name} · ${formatSize(item.size)}` : item.name;
-        label.append(check, text);
-        rows.append(label);
-      }
+      members = items;
+      renderPage(0);
       feedback(items.length ? "" : "归档为空");
       selectionChanged();
       apply.disabled = false;

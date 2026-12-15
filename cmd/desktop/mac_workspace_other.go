@@ -2,9 +2,29 @@
 
 package main
 
-import "errors"
+import (
+	"context"
+	"errors"
 
-func prepareDesktopStartup(_ string, width, height int) (int, int) { return width, height }
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"xfolder/internal/browser"
+)
+
+func prepareDesktopStartup(_ string, size browser.WindowSize) (int, int) {
+	if size.Width == 0 {
+		return 1160, 720
+	}
+	return size.Width, size.Height
+}
+
+func closingWindowSize(ctx context.Context) browser.WindowSize {
+	if !wailsruntime.WindowIsNormal(ctx) {
+		return browser.WindowSize{}
+	}
+	width, height := wailsruntime.WindowGetSize(ctx)
+	return browser.WindowSize{Width: width, Height: height}
+}
 
 func jumpSystemFilePanel(string) error { return errors.New("file panel navigation requires macOS") }
 

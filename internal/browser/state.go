@@ -42,6 +42,7 @@ type namedWorkspace struct {
 
 type diskState struct {
 	Version         int                        `json:"version"`
+	MainWindow      *WindowSize                `json:"mainWindow,omitempty"`
 	GlobalHidden    bool                       `json:"globalHidden,omitempty"`
 	WindowTabs      []savedWorkspace           `json:"windowTabs,omitempty"`
 	ActiveWindowTab int                        `json:"activeWindowTab,omitempty"`
@@ -71,6 +72,37 @@ type diskState struct {
 }
 
 type stateStore struct{ path string }
+
+// WindowSize is shared by all workspace layouts, in logical screen units.
+type WindowSize struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
+}
+
+func (s WindowSize) valid() bool {
+	return s.Width >= 640 && s.Height >= 500 && s.Width <= 32768 && s.Height <= 32768
+}
+
+func (w *Workspace) MainWindowSize() WindowSize {
+	state, err := w.store.read()
+	if err != nil || state.MainWindow == nil || !state.MainWindow.valid() {
+		return WindowSize{}
+	}
+	return *state.MainWindow
+}
+
+func (w *Workspace) SaveMainWindowSize(size WindowSize) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.separateWindow || w.terminal || w.temporary || !size.valid() {
+		return nil
+	}
+	_, err := w.store.update(func(state *diskState) error {
+		state.MainWindow = &size
+		return nil
+	})
+	return err
+}
 
 // StateDirectory is the location of per-workspace data and integration files.
 func (w *Workspace) StateDirectory() string { return filepath.Dir(w.store.path) }

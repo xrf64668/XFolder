@@ -4,6 +4,7 @@ package main
 #cgo LDFLAGS: -framework CoreServices
 #include <stdlib.h>
 void xfolderPrepareDesktopStartup(const char *title, int *width, int *height);
+void xfolderLastWindowResize(int *width, int *height);
 void xfolderDesktopLayer(int enabled, const char *folder, int icons, int clickToShow);
 void xfolderTouchBar(int enabled, int customize);
 void xfolderDesktopWorkspaces(const char *names);
@@ -16,17 +17,29 @@ int xfolderNavigateFilePanel(const char *folder);
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"unsafe"
+
+	"xfolder/internal/browser"
 )
 
-func prepareDesktopStartup(title string, width, height int) (int, int) {
+func prepareDesktopStartup(title string, size browser.WindowSize) (int, int) {
 	value := C.CString(title)
 	defer C.free(unsafe.Pointer(value))
-	w, h := C.int(width), C.int(height)
+	w, h := C.int(size.Width), C.int(size.Height)
 	C.xfolderPrepareDesktopStartup(value, &w, &h)
+	if w == 0 || h == 0 {
+		return 1160, 720
+	}
 	return int(w), int(h)
+}
+
+func closingWindowSize(context.Context) browser.WindowSize {
+	var w, h C.int
+	C.xfolderLastWindowResize(&w, &h)
+	return browser.WindowSize{Width: int(w), Height: int(h)}
 }
 
 func jumpSystemFilePanel(folder string) error {

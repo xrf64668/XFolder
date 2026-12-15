@@ -386,6 +386,9 @@ func main() {
 }
 
 func run(args []string) error {
+	if runtime.GOOS == "darwin" && len(args) > 0 && args[0] == "--finish-mac-update" {
+		return finishMacUpdate(args[1:])
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = "."
@@ -413,8 +416,10 @@ func run(args []string) error {
 	assetOptions := &assetserver.Options{Assets: assets}
 	titleBar := mac.TitleBarHiddenInset()
 	title, width, height, minWidth, minHeight := "XFolder", 1160, 720, 640, 500
+	var savedSize browser.WindowSize
 	if !secondary {
-		width, height = prepareDesktopStartup(title, width, height)
+		savedSize = workspace.MainWindowSize()
+		width, height = prepareDesktopStartup(title, savedSize)
 	}
 	if spotlightWindow {
 		app.spotlightClient, err = connectSpotlightParent()
@@ -465,10 +470,22 @@ func run(args []string) error {
 				}
 			}
 		},
-		DragAndDrop:   &options.DragAndDrop{EnableFileDrop: true},
-		Mac:           &mac.Options{TitleBar: titleBar},
-		Windows:       &windows.Options{Theme: windows.SystemDefault, BackdropType: windows.Mica, WindowIsTranslucent: mica, WebviewIsTransparent: mica},
-		OnBeforeClose: func(context.Context) bool { return app.CancelOperation() },
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
+		Mac:         &mac.Options{TitleBar: titleBar},
+		Windows:     &windows.Options{Theme: windows.SystemDefault, BackdropType: windows.Mica, WindowIsTranslucent: mica, WebviewIsTransparent: mica},
+		OnBeforeClose: func(ctx context.Context) bool {
+			if app.CancelOperation() {
+				return true
+			}
+			if !secondary {
+				if size := closingWindowSize(ctx); size != savedSize {
+					if err := workspace.SaveMainWindowSize(size); err != nil {
+						fmt.Fprintln(os.Stderr, "保存主窗口大小失败", err)
+					}
+				}
+			}
+			return false
+		},
 		OnShutdown: func(context.Context) {
 			app.DisconnectServer()
 			activeDesktop.Store(nil)

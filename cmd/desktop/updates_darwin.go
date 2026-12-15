@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -50,19 +51,11 @@ func releaseProxy(req *http.Request) (*url.URL, error) {
 }
 
 func installDesktopUpdate(ctx context.Context, current string, update releaseUpdate, report func(releaseProgress)) (func() error, error) {
-	executable, err := os.Executable()
+	bundle, err := installedMacBundle()
 	if err != nil {
 		return nil, err
 	}
-	executable, err = filepath.EvalSymlinks(executable)
-	if err != nil {
-		return nil, err
-	}
-	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
-	if filepath.Ext(bundle) != ".app" || executable != filepath.Join(bundle, macUpdateExecutable) {
-		return nil, errors.New("请从已安装的 XFolder.app 中更新。")
-	}
-	info, err := os.Stat(bundle)
+	original, err := os.Stat(bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -127,15 +120,131 @@ func installDesktopUpdate(ctx context.Context, current string, update releaseUpd
 	prepareOK = true
 	return func() error {
 		defer dir.Close()
-		preserveBackup, err := replaceMacUpdate(bundle, candidate, statePath, info)
-		if !preserveBackup {
-			_ = os.RemoveAll(staging)
-		}
+		err := startMacUpdateHelper(dir, original, bundle, staging, statePath, update.LatestVersion)
 		if err != nil {
+			_ = os.RemoveAll(staging)
 			macUpdateAlert(err.Error())
 		}
 		return err
 	}, nil
+}
+
+func installedMacBundle() (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", err
+	}
+	bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	if filepath.Ext(bundle) != ".app" || executable != filepath.Join(bundle, macUpdateExecutable) {
+		return "", errors.New("请从已安装的 XFolder.app 中更新。")
+	}
+	return bundle, nil
+}
+
+// Run the final swap outside the GUI process so Launch Services can reopen
+// the installed app normally after the previous Dock owner has exited.
+func startMacUpdateHelper(dir *os.File, original os.FileInfo, bundle, staging, statePath, version string) error {
+	installed, err := os.Open(bundle)
+	if err != nil {
+		return err
+	}
+	defer installed.Close()
+	if info, err := installed.Stat(); err != nil || !os.SameFile(original, info) {
+		return errors.New("安装位置已变化，请重新打开 XFolder 后检查更新。")
+	}
+	stage, err := os.Open(staging)
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	cmd := exec.Command(filepath.Join(bundle, macUpdateExecutable), "--finish-mac-update",
+		strconv.Itoa(os.Getpid()), filepath.Base(staging), statePath, version)
+	cmd.ExtraFiles = []*os.File{dir, installed, stage}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	_ = cmd.Process.Release()
+	return nil
+}
+
+func finishMacUpdate(args []string) (err error) {
+	if len(args) != 4 || filepath.Base(args[1]) != args[1] || !strings.HasPrefix(args[1], ".xfolder-update-") {
+		return errors.New("无效的更新请求。")
+	}
+	parent, err := strconv.Atoi(args[0])
+	if err != nil || parent <= 1 {
+		return errors.New("无效的更新进程。")
+	}
+	bundle, err := installedMacBundle()
+	if err != nil {
+		return err
+	}
+	// Match the handles handed off by startMacUpdateHelper, even if the
+	// paths have been renamed while the old process was shutting down.
+	dir := os.NewFile(3, "install directory")
+	installed := os.NewFile(4, "installed bundle")
+	stage := os.NewFile(5, "staging directory")
+	for _, file := range []*os.File{dir, installed, stage} {
+		unix.CloseOnExec(int(file.Fd()))
+	}
+	defer dir.Close()
+	defer installed.Close()
+	defer stage.Close()
+	locked, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	root, err := os.Stat(filepath.Dir(bundle))
+	if err != nil || !os.SameFile(root, locked) || unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		return errors.New("无法接管更新锁。")
+	}
+	original, err := installed.Stat()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			macUpdateAlert(err.Error())
+		}
+	}()
+	staging := filepath.Join(filepath.Dir(bundle), args[1])
+	expected, err := stage.Stat()
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(staging)
+	if err != nil || !info.IsDir() || !os.SameFile(info, expected) {
+		return errors.New("更新目录不可用。")
+	}
+	preserve := false
+	defer func() {
+		if now, err := os.Lstat(staging); !preserve && err == nil && os.SameFile(now, expected) {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+	candidate := filepath.Join(staging, "XFolder.app")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for os.Getppid() == parent {
+		select {
+		case <-ctx.Done():
+			return errors.New("旧版本未退出，请重新打开 XFolder。")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	requirement, err := macUpdateRequirement(ctx, bundle)
+	if err != nil {
+		return err
+	}
+	if err := verifyMacUpdateBundle(ctx, candidate, args[3], requirement); err != nil {
+		return err
+	}
+	preserve, err = replaceMacUpdate(bundle, candidate, args[2], original)
+	return err
 }
 
 func stageMacUpdate(ctx context.Context, image, candidate string) (err error) {
@@ -211,7 +320,7 @@ func replaceMacUpdate(bundle, candidate, statePath string, original os.FileInfo)
 	relaunch := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		args := []string{"-n", "-a", bundle}
+		args := []string{bundle}
 		if statePath != "" {
 			args = append(args, "--args", "--state", statePath)
 		}
@@ -225,11 +334,27 @@ func replaceMacUpdate(bundle, candidate, statePath string, original os.FileInfo)
 	if macOtherUpdateInstance(bundle) {
 		return false, errors.New("请关闭其他 XFolder 窗口后重试。")
 	}
-	if err := unix.RenamexNp(bundle, candidate, unix.RENAME_SWAP); err != nil {
+	return swapMacContents(bundle, candidate, relaunch)
+}
+
+// Keep the directory bookmarked by the Dock. All signed files live together
+// in Contents, so both replacement and rollback are still atomic.
+func swapMacContents(bundle, candidate string, relaunch func() error) (bool, error) {
+	current := filepath.Join(bundle, "Contents")
+	next := filepath.Join(candidate, "Contents")
+	for _, path := range []string{candidate, current, next} {
+		if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+			return false, errors.New("应用目录已变化，已停止更新。")
+		}
+	}
+	swap := func() error {
+		return unix.RenamexNp(current, next, unix.RENAME_SWAP)
+	}
+	if err := swap(); err != nil {
 		return false, errors.Join(fmt.Errorf("无法替换应用：%w", err), relaunch())
 	}
 	if err := relaunch(); err != nil {
-		if rollbackErr := unix.RenamexNp(bundle, candidate, unix.RENAME_SWAP); rollbackErr != nil {
+		if rollbackErr := swap(); rollbackErr != nil {
 			return true, errors.Join(err, fmt.Errorf("旧版本保留在 %s：%w", candidate, rollbackErr))
 		}
 		return false, errors.Join(fmt.Errorf("新版本无法启动，已恢复旧版本：%w", err), relaunch())

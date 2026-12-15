@@ -10,19 +10,23 @@ extern void xfolderDesktopWorkspace(char *name);
 extern void xfolderDesktopCommand(char *id, char *folder);
 extern void xfolderGlobalCommand(int command);
 
-static NSRect desktopStartupFrame(NSRect available) {
-    const CGFloat margin = 24;
-    const CGFloat width = MIN(1680, MAX(1, floor(NSWidth(available) - margin)));
-    const CGFloat height = MIN(1050, MAX(1, floor(NSHeight(available) - margin)));
+static NSSize lastWindowResize;
+
+static NSRect desktopStartupFrame(NSRect available, NSSize saved) {
+    const BOOL restore = saved.width > 0 && saved.height > 0;
+    const CGFloat margin = restore ? 0 : 24;
+    const CGFloat width = MIN(restore ? saved.width : 1680, MAX(1, floor(NSWidth(available) - margin)));
+    const CGFloat height = MIN(restore ? saved.height : 1050, MAX(1, floor(NSHeight(available) - margin)));
     return NSMakeRect(NSMidX(available) - width / 2, NSMidY(available) - height / 2, width, height);
 }
 
 void xfolderPrepareDesktopStartup(const char *title, int *width, int *height) {
     @autoreleasepool {
+        const NSSize saved = NSMakeSize(*width, *height);
         NSScreen *initialScreen = NSScreen.screens.firstObject;
         NSRect available = initialScreen ? initialScreen.visibleFrame : NSZeroRect;
         if (!NSIsEmptyRect(available)) {
-            NSRect frame = desktopStartupFrame(available);
+            NSRect frame = desktopStartupFrame(available, saved);
             *width = (int)NSWidth(frame);
             *height = (int)NSHeight(frame);
         }
@@ -38,7 +42,17 @@ void xfolderPrepareDesktopStartup(const char *title, int *width, int *height) {
                 [center removeObserver:observer];
                 NSScreen *screen = window.screen ?: NSScreen.mainScreen;
                 NSRect visible = screen ? screen.visibleFrame : NSZeroRect;
-                if (!NSIsEmptyRect(visible)) [window setFrame:desktopStartupFrame(visible) display:YES];
+                if (!NSIsEmptyRect(visible)) [window setFrame:desktopStartupFrame(visible, saved) display:YES];
+
+                // Only a completed drag should replace the user's preferred size.
+                // Screen changes, startup clamping and temporary fills must not.
+                [center addObserverForName:NSWindowDidEndLiveResizeNotification object:window queue:nil
+                    usingBlock:^(NSNotification *event) {
+                        NSWindow *resized = event.object;
+                        if (!resized.miniaturized && !(resized.styleMask & NSWindowStyleMaskFullScreen)) {
+                            lastWindowResize = resized.frame.size;
+                        }
+                    }];
             }];
     }
 }
@@ -46,6 +60,13 @@ void xfolderPrepareDesktopStartup(const char *title, int *width, int *height) {
 static void toMain(void (^task)(void)) {
     if ([NSThread isMainThread]) task();
     else dispatch_sync(dispatch_get_main_queue(), task);
+}
+
+void xfolderLastWindowResize(int *width, int *height) {
+    toMain(^{
+        *width = (int)lastWindowResize.width;
+        *height = (int)lastWindowResize.height;
+    });
 }
 
 static id panelAttribute(AXUIElementRef element, CFStringRef attribute) {

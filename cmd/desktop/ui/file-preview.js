@@ -108,7 +108,7 @@ async function renderFilePreview(artwork, { pane, snapshot, row, entry, parts },
         page.title = entry.name;
         page.setAttribute("sandbox", "");
         page.referrerPolicy = "no-referrer";
-        page.srcdoc = data.content;
+        setPreviewDocument(page, data.content);
         artwork.replaceChildren(page);
         if (data.truncated) artwork.append(previewElement("small", "仅显示文件开头"));
       } else if (data.kind === "hex") {

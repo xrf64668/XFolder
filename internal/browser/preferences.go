@@ -23,6 +23,7 @@ type BrowsePreferences struct {
 	WindowsKeys           bool   `json:"windowsKeys"`
 	Preview               string `json:"preview"`
 	Theme                 string `json:"theme,omitempty"`
+	FontScale             string `json:"fontScale,omitempty"`
 	HideStatus            bool   `json:"hideStatus"`
 	FolderSizes           bool   `json:"folderSizes"`
 	DoubleClickParent     bool   `json:"doubleClickParent"`
@@ -64,11 +65,35 @@ type BrowsePreferences struct {
 	Temporary             bool   `json:"temporary"`
 }
 
+const defaultFontScale = "100"
+
+func validFontScale(scale string) bool {
+	switch scale {
+	case "80", "90", defaultFontScale, "110", "120", "130", "140":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s diskState) fontScale() string {
+	if s.Browse != nil && validFontScale(s.Browse.FontScale) {
+		return s.Browse.FontScale
+	}
+	return defaultFontScale
+}
+
+func (w *Workspace) FontScale() (string, error) {
+	state, err := w.store.read()
+	return state.fontScale(), err
+}
+
 func (s diskState) browsePreferences() BrowsePreferences {
 	if s.Browse == nil {
-		return BrowsePreferences{HiddenScope: "tab", Preview: "pane", StartupLayout: Automatic, StartupView: "list", IconSize: "medium", SidebarSide: "left", StartupWorkspace: "last"}
+		return BrowsePreferences{HiddenScope: "tab", Preview: "pane", StartupLayout: Automatic, StartupView: "list", IconSize: "medium", SidebarSide: "left", StartupWorkspace: "last", FontScale: defaultFontScale}
 	}
 	prefs := *s.Browse
+	prefs.FontScale = s.fontScale()
 	if prefs.Preview == "" {
 		prefs.Preview = "pane"
 	}
@@ -86,6 +111,9 @@ func (w *Workspace) SaveBrowsePreferences(prefs BrowsePreferences) error {
 	case "", "light", "dark":
 	default:
 		return fmt.Errorf("invalid theme")
+	}
+	if prefs.FontScale != "" && !validFontScale(prefs.FontScale) {
+		return fmt.Errorf("invalid font scale")
 	}
 	switch prefs.HiddenScope {
 	case "", "tab", "pane", "window", "application":
@@ -141,6 +169,9 @@ func (w *Workspace) SaveBrowsePreferences(prefs BrowsePreferences) error {
 		}
 		if prefs.ForgetHidden {
 			state.GlobalHidden = false
+		}
+		if prefs.FontScale == "" {
+			prefs.FontScale = state.fontScale()
 		}
 		state.Browse = &prefs
 		return nil

@@ -99,10 +99,14 @@ func ListZIP(source LocalItem) ([]ArchiveItem, error) {
 	return items, file.Close()
 }
 
-func ExtractZIP(ctx context.Context, source LocalItem, output string, selection []string) (result Result, operationErr error) {
+func ExtractZIP(ctx context.Context, source LocalItem, output string, selection []string) (Result, error) {
+	return extractZIP(ctx, source, filepath.Dir(source.Path), &output, selection)
+}
+
+func extractZIP(ctx context.Context, source LocalItem, directory string, output *string, selection []string) (Result, error) {
 	file, entries, items, err := inspectZIP(source.Path, source.Info)
 	if err != nil {
-		return result, err
+		return Result{}, err
 	}
 	defer file.Close()
 	selected := make(map[string]bool, len(selection))
@@ -116,9 +120,9 @@ func ExtractZIP(ctx context.Context, source LocalItem, output string, selection 
 		}
 	}
 	if len(found) != len(selected) {
-		return result, errors.New("archive selection changed")
+		return Result{}, errors.New("archive selection changed")
 	}
-	return unpackArchive(ctx, filepath.Dir(source.Path), output, func(root *os.Root) error {
+	return unpackArchive(ctx, directory, output, func(root *os.Root) error {
 		for index, item := range items {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -147,13 +151,16 @@ func ExtractZIP(ctx context.Context, source LocalItem, output string, selection 
 	})
 }
 
-func unpackArchive(ctx context.Context, directory, output string, extract func(*os.Root) error) (result Result, operationErr error) {
-	if err := validateName(output); err != nil {
-		return result, err
-	}
-	destination := filepath.Join(directory, output)
-	if err := requireVacant(destination); err != nil {
-		return result, err
+func unpackArchive(ctx context.Context, directory string, output *string, extract func(*os.Root) error) (result Result, operationErr error) {
+	destination := directory
+	if output != nil {
+		if err := validateName(*output); err != nil {
+			return result, err
+		}
+		destination = filepath.Join(directory, *output)
+		if err := requireVacant(destination); err != nil {
+			return result, err
+		}
 	}
 	stage, err := os.MkdirTemp(directory, ".xfolder-extract-")
 	if err != nil {
@@ -189,11 +196,71 @@ func unpackArchive(ctx context.Context, directory, output string, extract func(*
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	if output == nil {
+		if err := publishArchiveContents(ctx, stage, directory); err != nil {
+			return result, err
+		}
+		return Result{Destination: directory}, nil
+	}
 	if err := renameExclusive(stage, destination); err != nil {
 		return result, err
 	}
 	published = true
 	return Result{Destination: destination}, nil
+}
+
+func publishArchiveContents(ctx context.Context, stage, directory string) (operationErr error) {
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := requireVacant(filepath.Join(directory, entry.Name())); err != nil {
+			return err
+		}
+	}
+
+	published := make([]fs.FileInfo, 0, len(entries))
+	defer func() {
+		if operationErr == nil {
+			return
+		}
+		for i := len(published) - 1; i >= 0; i-- {
+			item := published[i]
+			path := filepath.Join(directory, item.Name())
+			info, err := os.Lstat(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err == nil && !unchanged(item, info) {
+				err = ErrSourceChanged
+			}
+			if err == nil {
+				err = renameExclusive(path, filepath.Join(stage, item.Name()))
+			}
+			if err != nil {
+				operationErr = errors.Join(operationErr, fmt.Errorf("could not roll back extracted item %s: %w", path, err))
+			}
+		}
+	}()
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		name := entry.Name()
+		if err := renameExclusive(filepath.Join(stage, name), filepath.Join(directory, name)); err != nil {
+			return err
+		}
+		published = append(published, info)
+	}
+	return nil
 }
 
 func containsArchiveItem(name string, selected map[string]bool) bool {

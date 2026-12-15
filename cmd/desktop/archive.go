@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"xfolder/internal/browser"
 	"xfolder/internal/fileops"
@@ -25,6 +28,21 @@ type ArchiveResult struct {
 	Recovered      int    `json:"recovered"`
 	RecoveryError  string `json:"recoveryError,omitempty"`
 	RecoveryNotice string `json:"recoveryNotice,omitempty"`
+}
+
+type ArchiveFolderTarget struct {
+	Row    int    `json:"row"`
+	Folder string `json:"folder"`
+}
+
+type ArchiveFolderFailure struct {
+	Row   int    `json:"row"`
+	Error string `json:"error"`
+}
+
+type ArchiveBatchResult struct {
+	Completed int                    `json:"completed"`
+	Failures  []ArchiveFolderFailure `json:"failures"`
 }
 
 func (b *Browser) ArchivePreferences() (browser.ArchivePreferences, error) {
@@ -134,6 +152,111 @@ func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string
 		b.recoverArchiveSources(ctx, pane, revision, []int{row}, &result)
 	}
 	return result, nil
+}
+
+func (b *Browser) ExtractArchiveHere(pane int, revision uint64, row int, parts []string) (fileops.Result, error) {
+	return b.extractArchiveDirect(pane, revision, row, parts, nil, false)
+}
+
+func (b *Browser) ExtractArchiveToFolder(pane int, revision uint64, row int, parts []string, folder string) (fileops.Result, error) {
+	return b.extractArchiveDirect(pane, revision, row, parts, &folder, false)
+}
+
+func (b *Browser) ExtractArchiveToChosenDirectory(pane int, revision uint64, row int, parts []string) (fileops.Result, error) {
+	return b.extractArchiveDirect(pane, revision, row, parts, nil, true)
+}
+
+func (b *Browser) ExtractArchivesToFolders(pane int, revision uint64, targets []ArchiveFolderTarget) (ArchiveBatchResult, error) {
+	var result ArchiveBatchResult
+	if len(targets) == 0 {
+		return result, errors.New("请选择压缩包")
+	}
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return result, err
+	}
+	defer finish()
+	if _, err := b.workspace.PanePath(pane, revision); err != nil {
+		return result, err
+	}
+
+	type archiveJob struct {
+		source fileops.LocalItem
+		err    error
+	}
+	jobs := make([]archiveJob, len(targets))
+	for i, target := range targets {
+		if ctx.Err() != nil {
+			return result, nil
+		}
+		jobs[i].source, jobs[i].err = b.archiveSource(pane, revision, target.Row)
+	}
+	for i, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		job := jobs[i]
+		if job.err == nil {
+			_, job.err = b.extractArchiveSourceDirect(ctx, job.source, &target.Folder, "")
+		}
+		if job.err != nil {
+			result.Failures = append(result.Failures, ArchiveFolderFailure{Row: target.Row, Error: job.err.Error()})
+		} else {
+			result.Completed++
+		}
+	}
+	return result, nil
+}
+
+func (b *Browser) extractArchiveDirect(pane int, revision uint64, row int, parts []string, folder *string, chooseDirectory bool) (fileops.Result, error) {
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return fileops.Result{}, err
+	}
+	defer finish()
+	path, info, err := b.previewItemPath(pane, revision, row, parts)
+	if err != nil {
+		return fileops.Result{}, err
+	}
+	var directory string
+	if chooseDirectory {
+		if !info.Mode().IsRegular() {
+			return fileops.Result{}, errors.New("请选择压缩包")
+		}
+		directory, err = wailsruntime.OpenDirectoryDialog(b.ctx, wailsruntime.OpenDialogOptions{
+			Title: "选择解压目录", DefaultDirectory: filepath.Dir(path), CanCreateDirectories: true,
+		})
+		if err != nil || directory == "" {
+			return fileops.Result{}, err
+		}
+	}
+	return b.extractArchiveSourceDirect(ctx, fileops.LocalItem{Path: path, Info: info}, folder, directory)
+}
+
+func (b *Browser) extractArchiveSourceDirect(ctx context.Context, source fileops.LocalItem, folder *string, directory string) (fileops.Result, error) {
+	if !source.Info.Mode().IsRegular() {
+		return fileops.Result{}, errors.New("请选择压缩包")
+	}
+	var result fileops.Result
+	err := b.withArchivePassword(ctx, "", "", func(password string) (bool, error) {
+		var err error
+		switch {
+		case directory != "":
+			result, err = fileops.ExtractArchiveToDirectory(ctx, source, directory, password)
+		case folder == nil:
+			result, err = fileops.ExtractArchiveHere(ctx, source, password)
+		default:
+			extracted, extractErr := fileops.ExtractProtectedArchive(ctx, source, *folder, nil, password)
+			result, err = extracted.Result, extractErr
+		}
+		return result.StagePath == "", err
+	})
+	if errors.Is(err, fileops.ErrArchivePassword) {
+		err = errors.New("压缩包需要密码，请通过「解压…」输入密码")
+	} else if errors.Is(err, os.ErrExist) {
+		err = fmt.Errorf("目标目录已有同名项目：%w", err)
+	}
+	return result, err
 }
 
 func (b *Browser) CreateArchive(pane int, revision uint64, rows []int, name string, options ArchiveCreateOptions, preset string) (ArchiveResult, error) {

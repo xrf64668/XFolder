@@ -6,6 +6,11 @@ function isArchiveEntry(entry) {
   return entry?.hasInfo && !entry.directory && !entry.symlink && archiveSuffix.test(entry.name);
 }
 
+function archiveFolderName(name) {
+  const base = name.replace(archiveSuffix, "");
+  return !base.trim() || base === "." || base === ".." ? "解压内容" : base;
+}
+
 async function renderArchiveMembers(container, pane, snapshot, index, current, { limit = Infinity, fallback, openMembers, parts = [] } = {}) {
   const name = parts.at(-1) ?? snapshot.entries[index].name;
   const status = document.createElement("p");
@@ -172,6 +177,7 @@ function bindArchiveSettings(dialog, open) {
 function bindArchiveDialog(dialog, onFinished, onError) {
   const form = dialog.querySelector("form");
   const rows = dialog.querySelector(".archive-items");
+  const selectAll = dialog.querySelector("[data-archive-select-all]");
   const options = dialog.querySelector(".archive-options");
   const source = dialog.querySelector(".archive-source");
   const status = dialog.querySelector("[role=status]");
@@ -203,9 +209,24 @@ function bindArchiveDialog(dialog, onFinished, onError) {
   }
   function selectionChanged() {
     const selected = rows.querySelectorAll("input:checked").length;
-    apply.textContent = selected ? `提取 ${selected} 项` : "解压全部";
-    recoverExtracted.disabled = selected > 0;
+    selectAll.checked = selected > 0 && selected === rows.childElementCount;
+    selectAll.indeterminate = selected > 0 && !selectAll.checked;
+    const partial = selected > 0 && !selectAll.checked;
+    apply.textContent = partial ? `提取 ${selected} 项` : "解压全部";
+    recoverExtracted.disabled = partial;
   }
+  function selectArchiveMembers(checked) {
+    for (const input of rows.querySelectorAll("input")) input.checked = checked;
+    selectionChanged();
+  }
+  selectAll.addEventListener("change", () => selectArchiveMembers(selectAll.checked));
+  dialog.addEventListener("keydown", event => {
+    if (selectAll.disabled || event.defaultPrevented || event.altKey || event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) || event.code !== "KeyA" ||
+        event.target.matches("input:not([type=checkbox]), textarea, select, [contenteditable]")) return;
+    event.preventDefault();
+    selectArchiveMembers(true);
+  });
   async function dismiss() {
     if (managingPasswords) return;
     if (!working) dialog.close();
@@ -229,6 +250,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
   });
   function passwordControls() {
     close.disabled = managingPasswords;
+    selectAll.disabled = working || managingPasswords || !selection?.browsing || !rows.childElementCount;
     preset.disabled = managingPasswords || working;
     password.disabled = Boolean(preset.value) || managingPasswords || working;
     savePassword.disabled = password.disabled || !password.value || !passwordName.value.trim();
@@ -298,7 +320,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     feedback("正在处理…");
     try {
       const result = browsing
-        ? await bridge().ExtractArchive(pane, revision, indices[0], name, [...rows.querySelectorAll("input:checked")].map(input => input.value), password.value, preset.value, !recoverExtracted.disabled && recoverExtracted.checked)
+        ? await bridge().ExtractArchive(pane, revision, indices[0], name, selectAll.checked ? [] : [...rows.querySelectorAll("input:checked")].map(input => input.value), password.value, preset.value, !recoverExtracted.disabled && recoverExtracted.checked)
         : await bridge().CreateArchive(pane, revision, indices, name, {
           ...Object.fromEntries(["ignoreHidden", "ignoreTemporary", "omitRoot", "recoverCreatedSources"].map(key => [key, form.elements[key].checked])),
           password: password.value, volumeMiB: Number(form.elements.volumeMiB.value), directory: directory.value.trim(),
@@ -321,7 +343,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     if (!entry) return;
     const single = indices.length === 1;
     let prefs = {};
-    let name = entry.name.replace(archiveSuffix, "");
+    let name = archiveFolderName(entry.name);
     opening = true;
     try {
       prefs = await bridge().ArchivePreferences();
@@ -350,6 +372,8 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     selection = { pane, revision: snapshot.revision, indices, browsing };
     const ticket = ++generation;
     rows.hidden = !browsing;
+    selectAll.parentElement.hidden = !browsing;
+    selectAll.checked = selectAll.indeterminate = false;
     options.hidden = browsing;
     reload.hidden = !browsing;
     handleVolume.disabled = browsing;
@@ -370,7 +394,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     passwordCatalog.hidden = !defaultPassword;
     rows.replaceChildren();
     source.textContent = indices.length === 1 ? entry.name : `${indices.length} 个项目`;
-    dialog.querySelector("h2").textContent = browsing ? "浏览归档" : "创建 ZIP 或 7Z";
+    dialog.querySelector("h2").textContent = browsing ? "浏览与解压" : "创建 ZIP 或 7Z";
     form.elements.destination.value = name;
     form.elements.omitRoot.disabled = indices.length !== 1 || !entry.directory;
     form.elements.omitRoot.checked = Boolean(prefs.omitRoot) && !form.elements.omitRoot.disabled;
@@ -393,6 +417,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
     passwordControls();
     close.textContent = "取消";
     rows.replaceChildren();
+    selectionChanged();
     apply.disabled = reload.disabled = true;
     feedback("正在读取目录…");
     try {

@@ -346,9 +346,9 @@ function createPane(index) {
     }
   }
 
-  function status(text, error = false) {
+  function status(text, error = false, details = text) {
     message.textContent = text;
-    message.title = text;
+    message.title = details;
     message.classList.toggle("error", error);
     footer.hidden = Boolean(browsePreferences.hideStatus && !error);
   }
@@ -1597,6 +1597,7 @@ const browseForm = browseSettings.querySelector("form");
 const browseSave = browseForm.querySelector("button[type='submit']");
 const browseStatus = browseForm.querySelector("[role='status']");
 const browseCategories = [...browseForm.querySelectorAll("[data-category]")];
+const fontScaleControl = browseForm.elements.fontScale;
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   document.documentElement.dataset.theme = browsePreferences.theme || (systemTheme.matches ? "dark" : "light");
@@ -1605,7 +1606,10 @@ function applyTheme() {
 function saveBrowseOverrides(prefs, index = activePane) {
   browseOverridesPending = browseOverridesPending.catch(() => {}).then(async () => {
     const api = window.go.main.Browser;
-    await api.SaveBrowsePreferences({ ...browsePreferences, ...prefs });
+    const next = { ...browsePreferences, ...prefs };
+    // Preserve the latest saved font size when changing a different setting in this window.
+    if (prefs.fontScale === undefined) delete next.fontScale;
+    await api.SaveBrowsePreferences(next);
     applyLibraryView(await api.Library("list", index, ""));
   });
   return browseOverridesPending;
@@ -1621,14 +1625,77 @@ document.querySelector("#touchbar-customize").addEventListener("click", () => wi
 const openHashes = bindFileHashes(document.querySelector("#file-hashes"));
 const openTemplates = bindTemplateEditor(document.querySelector("#file-templates"));
 bindArchiveSettings(document.querySelector("#archive-settings"), document.querySelector("#archive-settings-open"));
-const openArchive = bindArchiveDialog(document.querySelector("#file-archive"), async (index, result) => {
-  await Promise.all(panes.slice(0, paneNames.length).map(pane => pane.navigate("refresh")));
-  const messages = [`已写入 ${result.destination}`];
+const openArchive = bindArchiveDialog(document.querySelector("#file-archive"), archiveFinished,
+  (index, error) => panes[index].status(String(error?.message ?? error), true));
+function refreshArchivePanes() {
+  return Promise.all(panes.slice(0, paneNames.length).map(pane => pane.navigate("refresh")));
+}
+async function archiveFinished(index, result, message = `已写入 ${result.destination}`) {
+  await refreshArchivePanes();
+  const messages = [message];
   if (result.recovered) messages.push(`已将 ${result.recovered} 项原件移至恢复区`);
   if (result.recoveryNotice) messages.push(result.recoveryNotice);
   if (result.recoveryError) messages.push(`归档已保存，原件处理未完成：${result.recoveryError}`);
   panes[index].status(messages.join(" · "), Boolean(result.recoveryError));
-}, (index, error) => panes[index].status(String(error?.message ?? error), true));
+}
+let extractingArchive = false;
+async function runDirectExtraction(index, message, run) {
+  if (extractingArchive) return;
+  extractingArchive = true;
+  const pane = panes[index];
+  pane.status(message);
+  try {
+    await run(window.go.main.Browser, pane);
+  } catch (error) {
+    pane.status(`解压失败：${error?.message ?? error}`, true);
+  } finally {
+    extractingArchive = false;
+  }
+}
+function extractArchiveDirect(index, revision, row, parts, folder) {
+  return runDirectExtraction(index, "正在解压…", async api => {
+    const result = folder === undefined
+      ? await api.ExtractArchiveHere(index, revision, row, parts)
+      : await api.ExtractArchiveToFolder(index, revision, row, parts, folder);
+    await archiveFinished(index, result, `已解压到 ${result.destination}`);
+  });
+}
+function extractArchiveToChosenDirectory(index, revision, row, parts) {
+  return runDirectExtraction(index, "正在解压…", async (api, pane) => {
+    const result = await api.ExtractArchiveToChosenDirectory(index, revision, row, parts);
+    if (!result.destination) {
+      pane.status("");
+      return;
+    }
+    await archiveFinished(index, result, `已解压到 ${result.destination}`);
+  });
+}
+function extractArchivesToFolders(index, snapshot, rows) {
+  return runDirectExtraction(index, `正在解压 ${rows.length} 个压缩包…`, async (api, pane) => {
+    const { revision, entries } = snapshot;
+    const targets = rows.map(row => ({ row, folder: archiveFolderName(entries[row].name) }));
+    const { completed, failures } = await api.ExtractArchivesToFolders(index, revision, targets);
+    if (completed) await refreshArchivePanes();
+    const failed = failures ?? [];
+    const remaining = rows.length - completed - failed.length;
+    const summary = [`已解压 ${completed} 个压缩包`];
+    if (failed.length) summary.push(`失败 ${failed.length} 个`);
+    if (remaining) summary.push(`未处理 ${remaining} 个`);
+    const message = summary.join(" · ");
+    const details = failed.map(item => `${entries[item.row].name}：${item.error}`);
+    pane.status(message, failed.length > 0 || remaining > 0, [message, ...details].join("\n"));
+  });
+}
+function directArchiveActions(index, snapshot, row, parts = []) {
+  const { revision, entries, missingPath } = snapshot;
+  const folder = archiveFolderName(parts.at(-1) ?? entries[row].name);
+  const disabled = extractingArchive || Boolean(missingPath);
+  return [
+    { label: "解压到…", disabled, run: () => extractArchiveToChosenDirectory(index, revision, row, parts) },
+    { label: "提取到当前目录", disabled, run: () => extractArchiveDirect(index, revision, row, parts) },
+    { label: "解压到同名文件夹", disabled, run: () => extractArchiveDirect(index, revision, row, parts, folder) },
+  ];
+}
 function applyFolderDisplay(saved, skip) {
   folderDisplays = new Map(Object.entries(saved ?? {}));
   panes.forEach((pane, index) => {
@@ -1747,8 +1814,14 @@ function compareFromPane(index, preset = "") {
   })), preset);
 }
 document.querySelector("#compare-folders").addEventListener("click", () => compareFromPane(activePane));
+function syncSavedFontScale(value) {
+  browsePreferences.fontScale = normalizedAppFontScale(value);
+  if (!browseSettings.open) applyAppFontScale(browsePreferences.fontScale);
+}
+
 function applyBrowsePreferences() {
   applyTheme();
+  syncSavedFontScale(browsePreferences.fontScale);
   workspace.dataset.sidebarSide = browsePreferences.sidebarSide;
   workspace.dataset.preview = browsePreferences.preview;
   workspace.classList.toggle("mirror-sidebar", Boolean(browsePreferences.sidebarMirror));
@@ -1798,6 +1871,8 @@ document.querySelector("#browse-settings-open").addEventListener("click", () => 
       if (control.name === "startupWorkspace" && !control.value) control.value = "last";
     }
   }
+  fontScaleControl.value = normalizedAppFontScale(browsePreferences.fontScale);
+  fontScaleControl.dataset.initialValue = fontScaleControl.value;
   browseStatus.hidden = true;
   selectBrowseCategory("appearance");
   browseSettings.showModal();
@@ -1837,12 +1912,17 @@ document.querySelector("#finder-activity-open").addEventListener("click", () => 
 });
 browseForm.querySelector(".operation-cancel").addEventListener("click", () => { if (!browseSave.disabled) browseSettings.close(); });
 browseSettings.addEventListener("cancel", event => { if (browseSave.disabled) event.preventDefault(); });
+fontScaleControl.addEventListener("change", () => applyAppFontScale(fontScaleControl.value));
+browseSettings.addEventListener("close", () => {
+  if (!browseSettings.open) applyAppFontScale(browsePreferences.fontScale);
+});
 browseForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (browseSave.disabled) return;
   const next = Object.fromEntries([...browseForm.querySelectorAll("[name]")].map(control => [
     control.name, control.type === "checkbox" ? control.checked !== control.hasAttribute("data-invert") : control.value,
   ]));
+  if (next.fontScale === fontScaleControl.dataset.initialValue) delete next.fontScale;
   browseSave.disabled = true;
   try {
     await window.go.main.Browser.SaveBrowsePreferences(next);
@@ -1951,6 +2031,10 @@ function expandedContextActions(index, selection) {
       { label: "新建文件…", run: withRow((_, folderRow) => openOperation(index, "create", { folderRow })) },
     ] : []),
     { label: "打开", run: () => pane.openExpandedEntry(snapshot.revision, parts) },
+    ...(isArchiveEntry(entry) ? [
+      { label: "解压…", run: withRow((view, row) => openArchive(index, view, [row], true)) },
+      ...directArchiveActions(index, snapshot, -1, parts),
+    ] : []),
     { label: "完整预览…", disabled: entry.directory || entry.symlink, run: () => openFullFilePreview(selection) },
     { label: "复制到窗格…", disabled: !transferTargets(index).length, run: () => openOperation(index, "copy") },
     { label: "移动到窗格…", disabled: !transferTargets(index).length, run: () => openOperation(index, "move") },
@@ -2023,10 +2107,25 @@ const panePositions = bindPanePositions(paneGrid, {
         run: () => openOperation(index, "create", { templateName: item.name, folderRow }),
       })) : []),
     ] : [];
+    const archiveActions = [];
+    if (row && rows.length && rows.every(index => isArchiveEntry(snapshot.entries[index]))) {
+      if (rows.length === 1) {
+        archiveActions.push(
+          { label: "解压…", disabled: Boolean(snapshot.missingPath), run: () => openArchive(index, snapshot, [rowIndex], true) },
+          ...directArchiveActions(index, snapshot, rowIndex),
+        );
+      } else {
+        archiveActions.push({
+          label: "解压到同名文件夹", disabled: extractingArchive || Boolean(snapshot.missingPath),
+          run: () => extractArchivesToFolders(index, snapshot, rows),
+        });
+      }
+    }
     return [
       ...fileCreation,
       ...(row ? [
         { label: "打开", run: () => pane.openRow(row) },
+        ...archiveActions,
         { label: menuSettings.hideSelection ? "复制到窗格…" : `复制 ${rows.length} 项到窗格…`, disabled: !transferTargets(index).length || Boolean(snapshot.missingPath), run: () => openOperation(index, "copy") },
         { label: menuSettings.hideSelection ? "移动到窗格…" : `移动 ${rows.length} 项到窗格…`, disabled: !transferTargets(index).length || Boolean(snapshot.missingPath), run: () => openOperation(index, "move") },
         ...(systemTrashAvailable ? [{ label: operationLabels.trash[0] + "…", disabled: Boolean(snapshot.missingPath), run: () => openOperation(index, "trash") }] : []),
@@ -2548,9 +2647,16 @@ toolbarCommands.addEventListener("keydown", event => {
 });
 window.addEventListener("resize", () => closeToolbarCommands());
 window.addEventListener("focus", async () => {
-  if (!addressLoaded || layoutBusy || paneNavigationBusy() || document.querySelector("dialog[open]")) return;
+  if (!addressLoaded || layoutBusy || paneNavigationBusy()) return;
+  const modal = document.querySelector("dialog[open]");
   try {
-    const view = await window.go.main.Browser.Library("list", activePane, "");
+    const api = window.go.main.Browser;
+    if (modal) {
+      const scale = await api.FontScale();
+      if (modal.open) syncSavedFontScale(scale);
+      return;
+    }
+    const view = await api.Library("list", activePane, "");
     if (layoutBusy || paneNavigationBusy() || document.querySelector("dialog[open]")) return;
     const settingsChanged = ["hiddenScope", "forgetHidden", "hideDSStore"].some(key => view.browse[key] !== browsePreferences[key]);
     const visibilityChanged = view.panes.some((pane, index) => {
@@ -2558,6 +2664,7 @@ window.addEventListener("focus", async () => {
       return current && pane.showHidden !== current.showHidden;
     });
     if (settingsChanged || visibilityChanged) applyLibraryView(view);
+    else syncSavedFontScale(view.browse.fontScale);
   } catch (error) {
     showStateError(String(error?.message ?? error));
   }

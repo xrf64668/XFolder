@@ -157,6 +157,8 @@ func (b *Browser) SaveBrowsePreferences(prefs browser.BrowsePreferences) error {
 	return b.workspace.SaveBrowsePreferences(prefs)
 }
 
+func (b *Browser) FontScale() (string, error) { return b.workspace.FontScale() }
+
 func (b *Browser) ChooseLocalFile() (string, error) {
 	return wailsruntime.OpenFileDialog(b.ctx, wailsruntime.OpenDialogOptions{})
 }

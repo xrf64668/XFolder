@@ -11,6 +11,9 @@ async function startSpotlight() {
   const directory = form.elements.folder;
   const field = form.elements.field;
   const bridge = () => window.go.main.Browser;
+  const refreshFontScale = () => bridge().FontScale().then(applyAppFontScale).catch(() => {});
+  window.addEventListener("focus", refreshFontScale);
+  refreshFontScale();
   const preferences = ["scope", "folder", "field", "join", "extension", "uti", "keepOpen", "pinned", "thumbnail"];
   let running = false;
   let acting = false;

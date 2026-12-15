@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>XFolder</title>
   <link rel="stylesheet" href="style.css">
+  <script src="font-scale.js" defer></script>
   <script src="search.js" defer></script>
   <script src="desktop-view.js" defer></script>
   <script src="directory-tree.js" defer></script>
@@ -469,6 +470,7 @@
       <div class="dialog-body">
         <section data-settings="appearance">
           <label>配色<select name="theme"><option value="">跟随系统</option><option value="light">Alabaster</option><option value="dark">Obsidian</option></select></label>
+          <label>字体大小<select name="fontScale"><option value="80">80%</option><option value="90">90%</option><option value="100" selected>100%（默认）</option><option value="110">110%</option><option value="120">120%</option><option value="130">130%</option><option value="140">140%</option></select></label>
           <label>预览位置<select name="preview"><option value="off">关闭</option><option value="shared">窗口底部共享</option><option value="shared-right">窗口右侧共享</option><option value="pane">各窗格底部</option></select></label>
           <label>侧栏位置<select name="sidebarSide"><option value="left">左侧</option><option value="right">右侧</option><option value="both">两侧</option></select></label>
           <label>图标尺寸<select name="iconSize"><option value="small">小</option><option value="medium">中</option><option value="large">大</option></select></label>
@@ -1103,7 +1105,8 @@
       </header>
       <div class="dialog-body">
         <p class="archive-source"></p>
-        <div class="archive-items" hidden></div>
+        <label hidden><input type="checkbox" data-archive-select-all aria-controls="archive-members-list"> 全选</label>
+        <div id="archive-members-list" class="archive-items" hidden></div>
         <label>输出名称<input name="destination" required spellcheck="false"></label>
         <label data-archive-directory>存储目录<input name="outputDirectory" spellcheck="false" placeholder="留空使用当前目录"></label>
         <label>归档密码<input name="archivePassword" type="password" autocomplete="off" placeholder="可留空"></label>

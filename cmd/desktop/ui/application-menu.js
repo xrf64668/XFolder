@@ -116,7 +116,7 @@ function macApplicationMenu(register, showKeys = false) {
       submenu("最近打开的文件", files.map(file => item(`recent-file:${file.path}`, file.name,
         () => api.OpenRecentFile(file.path).then(refreshRecents))), "clock"),
       separator,
-      item("terminal", "在终端打开当前目录", () => api.OpenTool(index, snapshot.revision, -1, "terminal", browsePreferences.terminalApplication),
+      item("terminal", "在终端打开当前目录", () => terminalPanel.open(index, snapshot),
         { disabled: unavailable, icon: "terminal" }),
       item("editor", "在编辑器中打开", () => api.OpenTool(index, snapshot.revision, row, "editor", browsePreferences.editorApplication),
         { disabled: fileActionsDisabled || !entry || entry.directory || entry.symlink, icon: "square.and.pencil" }),

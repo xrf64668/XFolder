@@ -28,6 +28,7 @@ import (
 var assets embed.FS
 
 type Browser struct {
+	terminals        terminalPool
 	workspace        *browser.Workspace
 	mu               sync.Mutex
 	settingsMu       sync.Mutex
@@ -487,6 +488,7 @@ func run(args []string) error {
 			return false
 		},
 		OnShutdown: func(context.Context) {
+			app.terminals.shutdown()
 			app.DisconnectServer()
 			activeDesktop.Store(nil)
 		},

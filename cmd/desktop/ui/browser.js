@@ -30,6 +30,8 @@ const commandTarget = document.querySelector("#command-target");
 const commandButtons = [...commands.querySelectorAll("[data-operation]")];
 const stateWarning = document.querySelector("#state-warning");
 const workspaceInspector = document.querySelector("#workspace-inspector");
+const terminalPanel = bindTerminalPanel(() => ({ index: activePane, snapshot: panes[activePane].getState().snapshot }),
+  (index, message) => panes[index].status(message, true));
 const sharedPreview = createFilePreview(workspaceInspector);
 bindPreviewDivider(document.querySelector("#preview-divider"), workspaceInspector);
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
@@ -1264,7 +1266,8 @@ sidebarBookmarks = bindBookmarks([document.querySelector("#sidebar-bookmarks"), 
       ...paneNames.flatMap((name, pane) => pane === index ? [] : [
         { ...onDisk, label: `在${name}打开`, run: () => library("bookmark-open", pane) },
       ]),
-      { ...onDisk, label: "在终端打开", run: () => tool("terminal") },
+      { ...onDisk, label: "在终端打开", run: () => terminalPanel.open(index, null, -1, entry.path) },
+      ...(browsePreferences.terminalApplication ? [{ ...onDisk, label: "在外部终端打开", run: () => tool("terminal") }] : []),
       { ...onDisk, label: document.documentElement.dataset.platform === "darwin" ? "在访达中显示" : "在系统文件管理器中显示", run: () => tool("reveal") },
       { label: "拷贝路径", run: () => window.runtime.ClipboardSetText(entry.path).catch(error => panes[index].status(String(error), true)) },
       { ...onDisk, label: "设为此窗格起始位置", run: () => library("bookmark-start") },
@@ -2169,7 +2172,9 @@ const panePositions = bindPanePositions(paneGrid, {
         ? [{ label: "设为起始位置", disabled: Boolean(snapshot.missingPath), run: () => setStart(false) }]
         : []),
       ...(snapshot.startingPath ? [{ label: "取消固定起始位置", run: () => setStart(true) }] : []),
-      { label: "在终端打开", disabled: Boolean(snapshot.missingPath), run: () => runTool("terminal", browsePreferences.terminalApplication) },
+      { label: "在终端打开", disabled: Boolean(snapshot.missingPath), run: () => terminalPanel.open(index, snapshot, rowIndex) },
+      ...(browsePreferences.terminalApplication ? [{ label: "在外部终端打开", disabled: Boolean(snapshot.missingPath),
+        run: () => runTool("terminal", browsePreferences.terminalApplication) }] : []),
       ...(row ? [
         { label: "完整预览…", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => openFullFilePreview(filePreviewSelection(index, snapshot, rowIndex)) },
         { label: "在编辑器打开", disabled: rows.length !== 1 || snapshot.entries[rowIndex].directory || snapshot.entries[rowIndex].symlink, run: () => runTool("editor", browsePreferences.editorApplication) },
@@ -2596,7 +2601,7 @@ function desktopActions() {
   }, disabled);
   add("new-workspace-tab", "新建工作区标签页", () => changeWorkspaceTab("new"), disabled || workspaceTabsState.titles.length >= 12);
   add("theme", "切换深浅色", () => saveBrowseOverrides({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }), disabled);
-  add("terminal", "在终端打开当前目录", () => window.go.main.Browser.OpenTool(index, snapshot.revision, -1, "terminal", browsePreferences.terminalApplication), disabled);
+  add("terminal", "切换内置终端", terminalPanel.toggle, disabled);
   add("rename-selection", "重命名…", () => rows.length > 1
     ? openBatchRename(index, snapshot, rows, browsePreferences.advancedRename) : openOperation(index, "rename"),
     disabled || searching || (!rows.length && !previewSelection?.parts.length));

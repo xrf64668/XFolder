@@ -6,6 +6,11 @@
   <meta name="color-scheme" content="light dark">
   <title>XFolder</title>
   <link rel="stylesheet" href="style.css">
+  <!-- @xterm/xterm 6.0.0 and @xterm/addon-fit 0.11.0, served offline -->
+  <link rel="stylesheet" href="xterm/xterm.css">
+  <script src="xterm/xterm.js" defer></script>
+  <script src="xterm/addon-fit.js" defer></script>
+  <script src="terminal.js" defer></script>
   <script src="font-scale.js" defer></script>
   <script src="search.js" defer></script>
   <script src="desktop-view.js" defer></script>
@@ -155,7 +160,7 @@
               <button type="button" class="chrome-choice" data-chrome-command="mkdir">新建文件夹…</button>
             </div>
           </details>
-          <button type="button" class="chrome-button chrome-tool" data-chrome-command="terminal" data-icon="terminal" title="在系统终端打开当前目录">终端</button>
+          <button type="button" class="chrome-button chrome-tool" data-chrome-command="terminal" data-icon="terminal" title="在内置终端打开当前目录" aria-expanded="false" aria-controls="terminal-panel">终端</button>
           <button type="button" class="chrome-button chrome-tool" data-chrome-command="sync" data-icon="sync" title="比较或同步文件夹">同步</button>
           <button type="button" class="chrome-button chrome-tool" data-chrome-command="shelf" data-icon="tray">暂存架</button>
           <details class="chrome-menu" id="chrome-preview">
@@ -182,6 +187,17 @@
       <div id="preview-divider" class="pane-divider" role="separator" aria-orientation="vertical"
         aria-label="调整预览宽度" aria-controls="workspace-inspector" aria-valuenow="26" tabindex="0"
         title="拖动调整预览宽度，双击恢复默认宽度"></div>
+      <section id="terminal-panel" aria-label="内置终端" hidden>
+        <div class="terminal-divider" role="separator" aria-label="调整终端高度" aria-orientation="horizontal" tabindex="0"></div>
+        <div class="terminal-tools">
+          <strong data-icon="terminal">终端</strong>
+          <div class="terminal-tabs" role="group" aria-label="终端会话"></div>
+          <button type="button" class="chrome-button" data-icon="add" title="在当前窗格新建终端" aria-label="新建终端"></button>
+          <button type="button" class="chrome-button" data-icon="collapse" title="收起终端，保留会话" aria-label="收起终端"></button>
+          <button type="button" class="chrome-button" data-icon="close" title="结束当前终端会话" aria-label="结束当前终端会话"></button>
+        </div>
+        <div class="terminal-views"></div>
+      </section>
       <footer class="workspace-status">
         <button type="button" class="chrome-button" data-chrome-command="recovery" data-icon="activity">操作记录</button>
         <div class="chrome-density">
@@ -494,7 +510,7 @@
           </fieldset>
           <fieldset>
             <legend>终端和编辑器</legend>
-            <label>终端应用路径<input name="terminalApplication" spellcheck="false" placeholder="留空使用系统默认"></label>
+            <label>额外的外部终端路径<input name="terminalApplication" spellcheck="false" placeholder="填写后在右键菜单显示"></label>
             <label>编辑器应用路径<input name="editorApplication" spellcheck="false" placeholder="留空使用系统默认"></label>
           </fieldset>
         </section>

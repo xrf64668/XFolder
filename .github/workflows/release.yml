@@ -233,8 +233,11 @@ jobs:
           if-no-files-found: error
           include-hidden-files: true
 
+  terminal:
+    uses: ./.github/workflows/terminal.yml
+
   publish:
-    needs: [version, macos, windows, linux]
+    needs: [version, macos, windows, linux, terminal]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     concurrency:

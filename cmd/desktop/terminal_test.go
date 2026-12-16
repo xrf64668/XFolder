@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin || linux || windows
 
 package main
 
@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +17,11 @@ import (
 
 func terminalFixture(t *testing.T) (*Browser, browser.Snapshot) {
 	t.Helper()
-	t.Setenv("SHELL", "/bin/sh")
+	if runtime.GOOS == "linux" {
+		t.Setenv("SHELL", "/bin/bash")
+	} else if runtime.GOOS == "darwin" {
+		t.Setenv("SHELL", "/bin/sh")
+	}
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "中文 $HOME ' ;"), 0700); err != nil {
 		t.Fatal(err)
@@ -33,9 +39,12 @@ func terminalFixture(t *testing.T) (*Browser, browser.Snapshot) {
 	return b, snapshot
 }
 
+// ConPTY emits VT sequences for cursor placement and PowerShell syntax colors.
+var terminalEscape = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)`)
+
 func readUntil(t *testing.T, b *Browser, id int, want string) {
 	t.Helper()
-	limit := time.After(8 * time.Second)
+	limit := time.After(15 * time.Second)
 	var output strings.Builder
 	for {
 		received := make(chan string, 1)
@@ -55,7 +64,10 @@ func readUntil(t *testing.T, b *Browser, id int, want string) {
 				t.Fatal(err)
 			}
 			output.Write(chunk)
-			if want != "" && strings.Contains(output.String(), want) {
+			if output.Len() > 256*1024 {
+				t.Fatalf("too much output waiting for %q", want)
+			}
+			if want != "" && strings.Contains(terminalEscape.ReplaceAllString(output.String(), ""), want) {
 				return
 			}
 		}
@@ -79,20 +91,55 @@ func TestTerminalInteractive(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("test -t 0 && pwd && stty size\r")
-	readUntil(t, b, info.ID, filepath.Base(info.Path)+"\r\n24 80")
+	t.Logf("native %s/%s, shell %s, cwd %q", runtime.GOOS, runtime.GOARCH, info.Shell, info.Path)
+	windows := runtime.GOOS == "windows"
+	expect := func(want string) {
+		t.Helper()
+		readUntil(t, b, info.ID, want)
+		t.Logf("observed %q", want)
+	}
+	if windows {
+		// Require computed results so command-line echo cannot pass the test.
+		write("Write-Output ('cwd=' + ($pwd.Path -eq $env:PWD))\r")
+		expect("cwd=True")
+		write("Write-Output ('tty=' + ![Console]::IsInputRedirected)\r")
+		expect("tty=True")
+		write("Write-Output ('size=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight)\r")
+		expect("size=80x24")
+	} else {
+		write("test -t 0 && pwd && stty size\r")
+		expect(filepath.Base(info.Path) + "\r\n24 80")
+	}
 	if err := b.ResizeTerminal(info.ID, 113, 31); err != nil {
 		t.Fatal(err)
 	}
-	write("PS1=ready; stty size\r")
-	readUntil(t, b, info.ID, "31 113")
-	write("cat\r")
-	write("checkinput\r")
-	readUntil(t, b, info.ID, "checkinput\r\ncheckinput")
-	write("\x03")
-	readUntil(t, b, info.ID, "ready")
-	write("printf 'ok-%s\\n' 你好; exit\r")
-	readUntil(t, b, info.ID, "ok-你好")
+	if windows {
+		write("Write-Output ('size=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight)\r")
+		expect("size=113x31")
+		write("$value = Read-Host ('answer' + 'Here')\r")
+		expect("answerHere:")
+		write("checkinput\r")
+		write("Write-Output ('read=' + $value)\r")
+		expect("read=checkinput")
+		write("Write-Output ('sleep' + 'ing'); Start-Sleep -Seconds 60\r")
+		expect("sleeping")
+		write("\x03")
+		expect("PS ")
+		write("Write-Output ('ok-' + '你好')\r")
+		expect("ok-你好")
+		write("exit\r")
+	} else {
+		write("PS1=ready; stty size\r")
+		expect("31 113")
+		write("printf 'cat-%s\\n' ready; cat\r")
+		expect("cat-ready")
+		write("checkinput\r")
+		expect("checkinput\r\ncheckinput")
+		write("\x03")
+		expect("ready")
+		write("printf 'ok-%s\\n' 你好; exit\r")
+		expect("ok-你好")
+	}
 	readUntil(t, b, info.ID, "")
 	b.CloseTerminal(info.ID)
 }
@@ -104,7 +151,11 @@ func TestTerminalShutdown(t *testing.T) {
 		if err != nil || info.Path != view.Path {
 			t.Fatalf("%+v %v", info, err)
 		}
-		if err := b.WriteTerminal(info.ID, "yes data\r"); err != nil {
+		command := "yes data\r"
+		if runtime.GOOS == "windows" {
+			command = "while ($true) { Write-Output 'data' }\r"
+		}
+		if err := b.WriteTerminal(info.ID, command); err != nil {
 			t.Fatal(err)
 		}
 		readUntil(t, b, info.ID, "data\r\ndata")

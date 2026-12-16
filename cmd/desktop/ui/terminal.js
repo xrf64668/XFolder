@@ -3,6 +3,8 @@
 function bindTerminalPanel(currentPane, report) {
   const panel = document.querySelector("#terminal-panel");
   const toggleButton = document.querySelector('[data-chrome-command="terminal"]');
+  const statusButton = document.querySelector("#terminal-status");
+  const sessionCount = statusButton.querySelector("span");
   const views = panel.querySelector(".terminal-views");
   const tabs = panel.querySelector(".terminal-tabs");
   const divider = panel.querySelector(".terminal-divider");
@@ -36,14 +38,30 @@ function bindTerminalPanel(currentPane, report) {
     fit();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
 
+  function updateAvailability() {
+    statusButton.disabled = !sessions.length && toggleButton.disabled;
+  }
+
+  function updateStatus() {
+    updateAvailability();
+    statusButton.setAttribute("aria-expanded", String(!panel.hidden));
+    statusButton.setAttribute("aria-label", sessions.length ? `终端，${sessions.length} 个会话` : "终端");
+    statusButton.title = active ? "收起终端" : lastShown ? "展开上次使用的终端" : "在当前目录新建终端";
+    sessionCount.hidden = !sessions.length;
+    sessionCount.textContent = String(sessions.length);
+  }
+
   function show(session) {
     active = session;
     panel.hidden = !active;
+    updateStatus();
     toggleButton.setAttribute("aria-expanded", String(!panel.hidden));
     toggleButton.title = panel.hidden ? "在内置终端打开当前目录" : "收起终端";
     if (!active) {
       collapsedPath = currentPane().snapshot?.path;
-      toggleButton.focus();
+      if (document.activeElement !== toggleButton) {
+        (statusButton.closest("[hidden]") ? toggleButton : statusButton).focus();
+      }
       return;
     }
     lastShown = active;
@@ -67,6 +85,7 @@ function bindTerminalPanel(currentPane, report) {
     session.tab.remove();
     session.view.remove();
     if (active === session) show(sessions[index] ?? sessions.at(-1));
+    else updateStatus();
   }
 
   async function receive(session) {
@@ -158,6 +177,12 @@ function bindTerminalPanel(currentPane, report) {
     else return open(index, snapshot);
   }
 
+  statusButton.addEventListener("click", () => {
+    // Resume the previous tab even if the file pane has navigated elsewhere.
+    if (active) show(null);
+    else if (lastShown) show(lastShown);
+    else toggleButton.click();
+  });
   views.addEventListener("keydown", event => event.stopPropagation());
   panel.querySelector('[data-icon="add"]').addEventListener("click", () => {
     const { index, snapshot } = currentPane();
@@ -184,5 +209,5 @@ function bindTerminalPanel(currentPane, report) {
     event.preventDefault();
     setHeight(panel.offsetHeight + (event.key === "ArrowUp" ? 24 : -24));
   });
-  return { open, toggle };
+  return { open, toggle, updateAvailability };
 }

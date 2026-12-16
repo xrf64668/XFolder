@@ -199,7 +199,11 @@
         <div class="terminal-views"></div>
       </section>
       <footer class="workspace-status">
-        <button type="button" class="chrome-button" data-chrome-command="recovery" data-icon="activity">操作记录</button>
+        <div class="chrome-tool-group">
+          <button type="button" class="chrome-button" data-chrome-command="recovery" data-icon="activity">操作记录</button>
+          <button type="button" id="terminal-status" class="chrome-button" data-icon="terminal" aria-controls="terminal-panel"
+            aria-expanded="false" title="在当前目录新建终端" disabled>终端<span hidden></span></button>
+        </div>
         <div class="chrome-density">
           <span>视图密度</span>
           <div class="chrome-segment" role="group" aria-label="列表密度">

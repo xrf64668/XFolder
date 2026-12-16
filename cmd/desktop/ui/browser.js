@@ -213,6 +213,7 @@ function updateCommands() {
   if (desktopChrome) {
     desktopChrome.render({ preview: browsePreferences.preview, hiddenStatus: browsePreferences.hideStatus,
       disabled: layoutChooser.disabled, actions: desktopActions() });
+    terminalPanel.updateAvailability();
     for (const button of document.querySelectorAll(".sidebar [data-location]")) {
       const side = button.closest("#right-sidebar") ? 1 : 0;
       const current = panes[sidebarPane(side)].getState().snapshot?.path;

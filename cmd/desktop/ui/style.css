@@ -1785,6 +1785,16 @@ body > .workspace { grid-row: 3; }
   font-size: .6875rem;
 }
 .workspace-status .chrome-button { min-height: 1.5rem; padding-block: .125rem; }
+#terminal-status span {
+  min-width: 1rem;
+  padding-inline: .25rem;
+  border-radius: 1rem;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font-size: .6875rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+}
 .chrome-density { gap: .5rem; margin-inline-start: auto; }
 .chrome-density button { min-height: 1.375rem; font-size: .6875rem; }
 .pane-tools button { min-height: 1.5rem; padding-block: .15rem; }

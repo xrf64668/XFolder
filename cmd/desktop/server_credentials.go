@@ -88,11 +88,11 @@ func (b *Browser) SaveServerProfile(previous string, profile remote.Profile, rem
 	}
 	if remember && secret == "" {
 		if old == nil || old.Credential == "" {
-			return nil, errors.New("enter the password or private key passphrase to save")
+			return nil, errors.New("请输入要保存的密码或私钥口令。")
 		}
 		profile.Credential = old.Credential
 		if serverCredentialAccount(profile) != serverCredentialAccount(*old) {
-			return nil, errors.New("enter the credential again after changing the server address or login")
+			return nil, errors.New("服务器地址或登录信息已更改，请重新输入密码或私钥口令。")
 		}
 	}
 	newCredential := remember && secret != ""
@@ -164,7 +164,7 @@ func (b *Browser) serverSecret(profile remote.Profile, password string) (string,
 	}
 	account := serverCredentialAccount(profile)
 	if saved == nil || serverCredentialAccount(*saved) != account {
-		return "", errors.New("the saved server credential does not match this connection")
+		return "", errors.New("当前连接与已保存的配置不一致，请重新输入密码或私钥口令。")
 	}
 	password, err = readCredential(serverCredentialService, account)
 	if err != nil {

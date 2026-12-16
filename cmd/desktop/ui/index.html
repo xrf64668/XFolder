@@ -662,7 +662,11 @@
             </div>
             <div class="server-field-row">
               <label>名称<input name="name"></label>
-              <label class="server-user">用户<input name="user" autocomplete="username"></label>
+              <label class="server-user">用户<input name="user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+            </div>
+            <div data-server-user-case hidden>
+              <small>Linux 默认管理员用户名通常为小写 root。</small>
+              <button type="button">改用 root</button>
             </div>
             <div class="server-field-row server-address">
               <label><span class="server-host-label">主机</span><input name="host" spellcheck="false"></label>
@@ -691,7 +695,7 @@
               <button type="button" data-rclone-configure>配置或登录 rclone 远端…</button>
             </div>
             <label class="server-password"><span data-server-secret-label>密码</span><input name="secret" type="password" autocomplete="off"></label>
-            <label class="server-check" data-server-remember><input name="remember" type="checkbox">将凭据保存到系统凭据库</label>
+            <label class="server-check" data-server-remember><input name="remember" type="checkbox">保存配置时将凭据存入系统凭据库</label>
             <details class="server-advanced">
               <summary>高级设置</summary>
               <div class="server-fields">

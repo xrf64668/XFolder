@@ -16,6 +16,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   const close = dialog.querySelector("[data-server-close]");
   const dismissButton = dialog.querySelector(".server-dismiss");
   const secretLabel = dialog.querySelector("[data-server-secret-label]");
+  const userCase = dialog.querySelector("[data-server-user-case]");
   const remove = dialog.querySelector("[data-server-remove]");
   const upload = dialog.querySelector("[data-server-upload]");
   const download = dialog.querySelector("[data-server-download]");
@@ -283,7 +284,35 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     }
   });
   const profileFields = ["protocol", "name", "host", "port", "user", "fingerprint", "auth", "keyFile", "publicKey", "start", "program", "icon"];
+  let retryPassword = false;
+  function updateLoginHints() {
+    const user = form.elements.user.value.trim();
+    userCase.hidden = form.elements.protocol.value !== "sftp" || user === "root" || !/^root$/i.test(user);
+    const current = saved.find(item => item.name === profiles.value);
+    const canReuse = current?.credential && current.auth === "password" && form.elements.remember.checked &&
+      current.name === form.elements.name.value.trim() && current.user === user && current.host === form.elements.host.value.trim() &&
+      current.port === Number(form.elements.port.value) && current.fingerprint === fingerprint.value.trim() &&
+      (current.protocol || "sftp") === form.elements.protocol.value && current.auth === form.elements.auth.value;
+    form.elements.secret.placeholder = canReuse ? "留空使用已保存的凭据" : "";
+  }
+  form.elements.user.addEventListener("input", updateLoginHints);
+  form.elements.name.addEventListener("input", updateLoginHints);
+  userCase.querySelector("button").addEventListener("click", () => {
+    form.elements.user.value = "root";
+    updateLoginHints();
+    report("");
+    (form.elements.auth.value === "agent" ? form.elements.user : form.elements.secret).focus();
+  });
+  function endpointChanged() {
+    if (retryPassword) form.elements.secret.value = "";
+    retryPassword = false;
+    updateLoginHints();
+  }
+  for (const field of ["host", "port", "fingerprint"]) {
+    form.elements[field].addEventListener("input", endpointChanged);
+  }
   function setFields(profile) {
+    retryPassword = false;
     fingerprint.removeAttribute("aria-invalid");
     remove.disabled = !profile;
     for (const key of profileFields) {
@@ -328,6 +357,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     form.elements.host.value = host;
     form.elements.user.value = user;
     if (command) form.elements.port.value = port || 22;
+    endpointChanged();
     report(transfer ? "已填入连接信息，未传输文件。" : "");
   });
   async function checkFingerprint(profile) {
@@ -389,10 +419,12 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     form.querySelector("[data-server-automatic]").hidden = !unattended;
     form.elements.autoStartup.disabled = form.elements.onDemand.disabled = !unattended;
     if (resetPort) form.elements.port.value = protocol === "webdav" ? 443 : 22;
+    updateLoginHints();
   }
   for (const field of ["protocol", "auth"]) {
     form.elements[field].addEventListener("change", () => {
       form.elements.secret.value = "";
+      retryPassword = false;
       form.elements.remember.checked = false;
       protocolChanged(field === "protocol");
     });
@@ -444,13 +476,27 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     if (!canLeaveDraft()) return;
     const profile = readProfile();
     call(async () => {
+      if (profile.protocol === "sftp" && profile.auth === "password" &&
+          !form.elements.secret.value && !profile.credential) {
+        form.elements.secret.focus();
+        throw new Error("请输入 SFTP 登录密码。");
+      }
       if (!await checkFingerprint(profile)) return;
       connectionChange++;
       startupError = "";
       const secret = form.elements.secret.value;
-      form.elements.secret.value = "";
-      setActive(await api().ConnectServer(profile, secret), profile.name);
-      report("已连接");
+      retryPassword = profile.protocol === "sftp" && profile.auth === "password" && Boolean(secret);
+      if (!retryPassword) form.elements.secret.value = "";
+      editor.inert = true;
+      try {
+        const view = await api().ConnectServer(profile, secret);
+        retryPassword = false;
+        form.elements.secret.value = "";
+        setActive(view, profile.name);
+        report("已连接");
+      } finally {
+        editor.inert = false;
+      }
     });
   });
   dialog.querySelector("[data-server-save]").addEventListener("click", () => call(async () => {

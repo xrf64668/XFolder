@@ -84,23 +84,10 @@ func TestSFTPHostAndLogin(t *testing.T) {
 		return nil, errors.New("unknown identity")
 	}}
 	cfg.AddHostKey(host)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	go func() {
-		for {
-			socket, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go serveTestSFTP(socket, cfg)
-		}
-	}()
+	port := startTestSFTP(t, cfg)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	p := Profile{Name: "test", User: "tester", Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
+	p := Profile{Name: "test", User: "tester", Host: "127.0.0.1", Port: port,
 		Protocol: "sftp", Auth: "key", KeyFile: file, PublicKey: publicKeyText(login.PublicKey())}
 	if err := p.Validate(); err == nil {
 		t.Fatal("unverified profiles cannot be saved or connected")
@@ -129,6 +116,25 @@ func TestSFTPHostAndLogin(t *testing.T) {
 	}
 }
 
+func startTestSFTP(t *testing.T, cfg *ssh.ServerConfig) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			socket, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serveTestSFTP(socket, cfg)
+		}
+	}()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
 func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig) {
 	defer socket.Close()
 	_ = socket.SetDeadline(time.Now().Add(10 * time.Second))
@@ -155,5 +161,52 @@ func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig) {
 	if server, err := sftp.NewServer(stream, sftp.ReadOnly()); err == nil {
 		defer server.Close()
 		_ = server.Serve()
+	}
+}
+
+func TestPasswordLoginFeedback(t *testing.T) {
+	_, host := testSSHKey(t)
+	var calls atomic.Int32
+	cfg := &ssh.ServerConfig{PasswordCallback: func(meta ssh.ConnMetadata, secret []byte) (*ssh.Permissions, error) {
+		calls.Add(1)
+		if meta.User() == "root" && string(secret) == "local test only" {
+			return nil, nil
+		}
+		return nil, errors.New("rejected")
+	}}
+	cfg.AddHostKey(host)
+	p := Profile{Name: "test", Host: "127.0.0.1", Port: startTestSFTP(t, cfg), Protocol: "sftp",
+		Auth: "password", Fingerprint: ssh.FingerprintSHA256(host.PublicKey())}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, test := range []struct {
+		user, secret, want string
+		count              int32
+	}{
+		{"Root", "", "请输入 SFTP 登录密码", 0},
+		{"Root", "local test only", "小写「root」", 1},
+		{"root", "incorrect", "允许 root 使用密码登录", 2},
+		{"tester", "incorrect", "用户名大小写", 3},
+		{"root", "local test only", "", 4},
+	} {
+		p.User = test.user
+		session, err := Connect(ctx, p, test.secret)
+		if session != nil {
+			session.Close()
+		}
+		if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+			t.Fatalf("expected %q, got %v", test.want, err)
+		}
+		if calls.Load() != test.count {
+			t.Fatalf("unexpected password attempts: %d", calls.Load())
+		}
+	}
+	keyOnly := &ssh.ServerConfig{PublicKeyCallback: func(ssh.ConnMetadata, ssh.PublicKey) (*ssh.Permissions, error) {
+		return nil, errors.New("not authorized")
+	}}
+	keyOnly.AddHostKey(host)
+	p.Port = startTestSFTP(t, keyOnly)
+	if _, err := Connect(ctx, p, "local test only"); err == nil || !strings.Contains(err.Error(), "请选择公钥登录") {
+		t.Fatalf("expected key-only prompt, got %v", err)
 	}
 }

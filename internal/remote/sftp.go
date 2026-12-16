@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,6 +150,15 @@ func Connect(ctx context.Context, profile Profile, secret string) (*Session, err
 			}
 			return nil
 		}}
+	// Diagnose the selected method only. Never try a different username or
+	// send a password again after the server has rejected it.
+	var loginErr error
+	if profile.Auth == "password" {
+		config.AuthCallback = func(state *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
+			loginErr = passwordLoginError(profile.User, state)
+			return nil, loginErr
+		}
+	}
 	socket, address, err := dialSSH(ctx, profile.Host, profile.Port)
 	if err != nil {
 		return nil, err
@@ -159,6 +169,9 @@ func Connect(ctx context.Context, profile Profile, secret string) (*Session, err
 	connection, channels, requests, err := ssh.NewClientConn(socket, address, config)
 	if err != nil {
 		_ = socket.Close()
+		if loginErr != nil {
+			return nil, loginErr
+		}
 		return nil, err
 	}
 	transport := ssh.NewClient(connection, channels, requests)
@@ -175,10 +188,36 @@ func Connect(ctx context.Context, profile Profile, secret string) (*Session, err
 	return &Session{client: client, transport: transport, socket: socket}, nil
 }
 
+func passwordLoginError(user string, state *ssh.ClientAuthContext) error {
+	switch {
+	case len(state.PartialSuccessMethods) > 0:
+		return errors.New("密码验证已通过，服务器还要求额外认证。请使用支持该认证方式的 SSH 客户端。")
+	case slices.Contains(state.TriedMethods, "password"):
+		if strings.EqualFold(user, "root") && user != "root" {
+			return fmt.Errorf("密码登录被拒绝。当前用户名为「%s」，Linux 默认管理员账户通常为小写「root」。请核对用户名和密码。", user)
+		}
+		if user == "root" {
+			return errors.New("密码登录被拒绝。请核对密码，并确认服务器允许 root 使用密码登录。")
+		}
+		return errors.New("密码登录被拒绝。请核对用户名大小写、密码和账户登录权限。")
+	case slices.Contains(state.AllowedMethods, "password"):
+		return nil
+	case slices.Contains(state.AllowedMethods, "publickey"):
+		return errors.New("服务器当前未提供密码登录，请选择公钥登录。")
+	case slices.Contains(state.AllowedMethods, "keyboard-interactive"):
+		return errors.New("服务器要求交互式认证，请使用支持该方式的 SSH 客户端。")
+	default:
+		return errors.New("服务器当前未提供密码登录，请核对账户和登录方式。")
+	}
+}
+
 func authentication(ctx context.Context, profile Profile, secret string) (ssh.AuthMethod, func(), error) {
 	nop := func() {}
 	switch profile.Auth {
 	case "password":
+		if secret == "" {
+			return nil, nop, errors.New("请输入 SFTP 登录密码。")
+		}
 		return ssh.Password(secret), nop, nil
 	case "key":
 		info, err := os.Stat(profile.KeyFile)

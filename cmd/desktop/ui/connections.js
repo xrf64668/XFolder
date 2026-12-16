@@ -282,10 +282,11 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
       copy.click();
     }
   });
+  const profileFields = ["protocol", "name", "host", "port", "user", "fingerprint", "auth", "keyFile", "publicKey", "start", "program", "icon"];
   function setFields(profile) {
     fingerprint.removeAttribute("aria-invalid");
     remove.disabled = !profile;
-    for (const key of ["protocol", "name", "host", "port", "user", "fingerprint", "auth", "keyFile", "start", "program", "icon"]) {
+    for (const key of profileFields) {
       form.elements[key].value = profile?.[key] ?? ({ protocol: "sftp", port: 22, auth: "password" }[key] ?? "");
     }
     form.elements.protocol.value = profile?.protocol || "sftp";
@@ -297,10 +298,15 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     protocolChanged(false);
   }
   function readProfile() {
-    const result = Object.fromEntries(["protocol", "name", "host", "port", "user", "fingerprint", "auth", "keyFile", "start", "program", "icon"].map(name => {
+    const result = Object.fromEntries(profileFields.map(name => {
       const control = form.elements[name];
       return [name, name === "port" ? Number(control.value) : control.value.trim()];
     }));
+    if (result.protocol === "sftp") {
+      if (!result.name && result.user && result.host) result.name = result.user + "@" + result.host;
+      if (result.auth !== "key") result.keyFile = "";
+    }
+    if (result.protocol !== "sftp" || result.auth === "password") result.publicKey = "";
     if (result.protocol === "rclone") result.keyFile = form.elements.rcloneConfig.value.trim();
     if (!form.elements.remember.disabled && form.elements.remember.checked) {
       result.credential = saved.find(item => item.name === profiles.value)?.credential ?? "";
@@ -309,14 +315,56 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     result.onDemand = !form.elements.onDemand.disabled && form.elements.onDemand.checked;
     return result;
   }
-  function checkFingerprint(profile) {
-    if (profile.protocol !== "sftp" || /^SHA256:[A-Za-z0-9+/]{43}$/.test(profile.fingerprint)) return true;
-    fingerprint.setAttribute("aria-invalid", "true");
-    fingerprint.focus();
-    report(profile.fingerprint
-      ? "主机指纹格式无效，请粘贴含 SHA256: 前缀的完整指纹。"
-      : "请先向服务器管理员核对主机指纹，再粘贴完整的 SHA256 指纹。", true);
-    return false;
+  // Recognise common connection strings only. Never run a pasted command or transfer files.
+  form.elements.host.addEventListener("paste", event => {
+    if (form.elements.protocol.value !== "sftp") return;
+    const text = event.clipboardData.getData("text/plain").trim();
+    const match = text.match(/^(?:(ssh|scp(?:\s+-r)?)\s+(?:(-[pP])\s*(\d{1,5})\s+)?)?([\w.-]+)@(\[[\da-fA-F:.]+\]|[\w.-]+)(:\S*\s+\S+)?$/);
+    if (!match) return;
+    const [, command, flag, port, user, host, transfer] = match;
+    if (flag && flag !== (command?.startsWith("scp") ? "-P" : "-p")) return;
+    if (Boolean(transfer) !== Boolean(command?.startsWith("scp")) || port && (+port < 1 || +port > 65535)) return;
+    event.preventDefault();
+    form.elements.host.value = host;
+    form.elements.user.value = user;
+    if (command) form.elements.port.value = port || 22;
+    report(transfer ? "已填入连接信息，未传输文件。" : "");
+  });
+  async function checkFingerprint(profile) {
+    if (profile.protocol !== "sftp") return true;
+    if (!profile.host || !profile.user || !Number.isInteger(profile.port) || profile.port < 1 || profile.port > 65535) {
+      throw new Error("请填写主机、用户和有效端口。");
+    }
+    if (profile.auth === "key" && !profile.keyFile) throw new Error("请选择本机私钥文件。");
+    if (profile.fingerprint) {
+      if (/^SHA256:[A-Za-z0-9+/]{43}$/.test(profile.fingerprint)) return true;
+      fingerprint.setAttribute("aria-invalid", "true");
+      fingerprint.focus();
+      throw new Error("主机指纹格式无效，请粘贴含 SHA256: 前缀的完整指纹。");
+    }
+    editor.inert = true;
+    try {
+      report("正在获取主机指纹…");
+      const digest = await api().SFTPHostFingerprint(profile.host, profile.port);
+      report("");
+      const prompt = document.getElementById("ssh-host-check");
+      prompt.querySelector("p").textContent = profile.host + " · 端口 " + profile.port;
+      prompt.querySelector("code").textContent = digest;
+      prompt.returnValue = "";
+      prompt.showModal();
+      await new Promise(resolve => prompt.addEventListener("close", resolve, { once: true }));
+      if (prompt.returnValue !== "trust") return false;
+      profile.fingerprint = fingerprint.value = digest;
+      return true;
+    } finally {
+      editor.inert = false;
+    }
+  }
+  for (const [button, field] of [["private", "keyFile"], ["public", "publicKey"]]) {
+    form.querySelector("[data-pick-" + button + "]").addEventListener("click", () => call(async () => {
+      const selected = await api().ChooseSSHKey(field === "publicKey");
+      if (selected) form.elements[field].value = selected;
+    }));
   }
   fingerprint.addEventListener("input", () => fingerprint.removeAttribute("aria-invalid"));
   function protocolChanged(resetPort) {
@@ -324,6 +372,9 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     const auth = form.elements.auth.value;
     form.querySelector(".sftp-auth-options").hidden = protocol !== "sftp";
     form.querySelector(".rclone-options").hidden = protocol !== "rclone";
+    form.elements.host.placeholder = protocol === "sftp" ? "主机地址，或粘贴 ssh -p 22 用户@主机" : "";
+    form.elements.name.placeholder = protocol === "sftp" ? "留空使用 用户@主机" : "";
+    form.querySelector(".server-public-key").hidden = auth === "password";
     form.querySelector(".server-key-file").hidden = auth !== "key";
     form.querySelector(".server-password").hidden = protocol === "rclone" || protocol === "sftp" && auth === "agent";
     secretLabel.textContent = protocol === "sftp" && auth === "key" ? "私钥口令" : "密码";
@@ -339,8 +390,13 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     form.elements.autoStartup.disabled = form.elements.onDemand.disabled = !unattended;
     if (resetPort) form.elements.port.value = protocol === "webdav" ? 443 : 22;
   }
-  form.elements.protocol.addEventListener("change", () => protocolChanged(true));
-  form.elements.auth.addEventListener("change", () => protocolChanged(false));
+  for (const field of ["protocol", "auth"]) {
+    form.elements[field].addEventListener("change", () => {
+      form.elements.secret.value = "";
+      form.elements.remember.checked = false;
+      protocolChanged(field === "protocol");
+    });
+  }
   form.elements.remember.addEventListener("change", () => protocolChanged(false));
   async function call(task) {
     if (running) return;
@@ -387,8 +443,8 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
     event.preventDefault();
     if (!canLeaveDraft()) return;
     const profile = readProfile();
-    if (!checkFingerprint(profile)) return;
     call(async () => {
+      if (!await checkFingerprint(profile)) return;
       connectionChange++;
       startupError = "";
       const secret = form.elements.secret.value;
@@ -399,7 +455,7 @@ function bindServers(dialog, { active, refresh, shelfChanged, profilesChanged, l
   });
   dialog.querySelector("[data-server-save]").addEventListener("click", () => call(async () => {
     const profile = readProfile();
-    if (!checkFingerprint(profile)) return;
+    if (!await checkFingerprint(profile)) return;
     const secret = form.elements.secret.value;
     const remember = !form.elements.remember.disabled && form.elements.remember.checked;
     saved = await api().SaveServerProfile(profiles.value, profile, remember, secret);

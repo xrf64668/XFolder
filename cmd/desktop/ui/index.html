@@ -670,11 +670,20 @@
             </div>
             <div class="server-fields sftp-auth-options">
               <div class="server-field-row server-fingerprint">
-                <label>服务器主机指纹<input name="fingerprint" placeholder="SHA256:…" spellcheck="false" aria-describedby="sftp-fingerprint-help"></label>
-                <label>登录方式<select name="auth"><option value="password">密码</option><option value="key">私钥</option><option value="agent">SSH Agent</option></select></label>
+                <label>服务器主机指纹<input name="fingerprint" placeholder="留空时首次连接或保存前核对" spellcheck="false"></label>
+                <label>登录方式<select name="auth"><option value="password">密码</option><option value="key">公钥登录 · 本机私钥</option><option value="agent">公钥登录 · SSH Agent</option></select></label>
               </div>
-              <small id="sftp-fingerprint-help">从服务器管理员处核对并粘贴完整的 SHA256 指纹。</small>
-              <label class="server-key-file">私钥路径<input name="keyFile" spellcheck="false"></label>
+              <div class="server-key-file server-key-row" hidden>
+                <label>本机私钥路径<input name="keyFile" placeholder="选择私钥文件，如 id_ed25519" spellcheck="false" autocomplete="off"></label>
+                <button type="button" data-pick-private>选择文件…</button>
+              </div>
+              <div class="server-public-key server-fields" hidden>
+                <div class="server-key-row">
+                  <label>登录公钥（可选）<input name="publicKey" placeholder="ssh-ed25519 AAAA…" spellcheck="false" autocomplete="off"></label>
+                  <button type="button" data-pick-public>导入 .pub…</button>
+                </div>
+                <small>公钥随配置保存。服务器需已授权此公钥，本机私钥或 SSH Agent 负责签名。</small>
+              </div>
             </div>
             <div class="server-fields rclone-options" hidden>
               <label>rclone 配置文件<input name="rcloneConfig" spellcheck="false"></label>
@@ -775,6 +784,18 @@
           </div>
         </div>
       </footer>
+    </form>
+  </dialog>
+  <dialog id="ssh-host-check" aria-labelledby="ssh-host-title">
+    <form method="dialog">
+      <h2 id="ssh-host-title">核对服务器主机指纹</h2>
+      <p class="operation-item"></p>
+      <code class="operation-paths"></code>
+      <p>请与服务器管理员提供的 SHA256 指纹核对，一致后再继续。</p>
+      <div class="dialog-actions">
+        <button value="cancel" autofocus>取消</button>
+        <button value="trust" class="operation-confirm">指纹一致，继续</button>
+      </div>
     </form>
   </dialog>
   <dialog id="file-colors" aria-labelledby="file-colors-title" class="desktop-dialog">

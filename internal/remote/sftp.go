@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +32,7 @@ type Profile struct {
 	Fingerprint string `json:"fingerprint"`
 	Auth        string `json:"auth"`
 	KeyFile     string `json:"keyFile"`
+	PublicKey   string `json:"publicKey,omitempty"`
 	Start       string `json:"start"`
 	Icon        string `json:"icon,omitempty"`
 	AutoStartup bool   `json:"autoStartup,omitempty"`
@@ -64,6 +64,14 @@ type Session struct {
 }
 
 func (profile Profile) Validate() error {
+	if profile.PublicKey != "" {
+		if (profile.Protocol != "" && profile.Protocol != "sftp") || (profile.Auth != "key" && profile.Auth != "agent") {
+			return errors.New("仅 SFTP 公钥登录可指定公钥")
+		}
+		if key, err := NormalizePublicKey(profile.PublicKey); err != nil || key != profile.PublicKey {
+			return errors.New("请选择单个 OpenSSH 公钥")
+		}
+	}
 	switch profile.Icon {
 	case "", "network", "folder", "storage":
 	default:
@@ -103,7 +111,12 @@ func (profile Profile) Validate() error {
 	}
 
 	switch profile.Auth {
-	case "password", "key", "agent":
+	case "key":
+		if strings.TrimSpace(profile.KeyFile) == "" || strings.Contains(profile.KeyFile, "PRIVATE KEY-----") {
+			return errors.New("请选择本机私钥文件")
+		}
+		return nil
+	case "password", "agent":
 		return nil
 	}
 	return errors.New("unknown SFTP authentication method")
@@ -136,9 +149,7 @@ func Connect(ctx context.Context, profile Profile, secret string) (*Session, err
 			}
 			return nil
 		}}
-	address := net.JoinHostPort(strings.Trim(profile.Host, "[]"), strconv.Itoa(profile.Port))
-	dialer := net.Dialer{Timeout: 15 * time.Second}
-	socket, err := dialer.DialContext(ctx, "tcp", address)
+	socket, address, err := dialSSH(ctx, profile.Host, profile.Port)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +202,9 @@ func authentication(ctx context.Context, profile Profile, secret string) (ssh.Au
 		if err != nil {
 			return nil, nop, err
 		}
+		if profile.PublicKey != "" && publicKeyText(signer.PublicKey()) != profile.PublicKey {
+			return nil, nop, errors.New("本机私钥与指定公钥不匹配，请重新选择")
+		}
 		return ssh.PublicKeys(signer), nop, nil
 	case "agent":
 		socket := os.Getenv("SSH_AUTH_SOCK")
@@ -202,7 +216,10 @@ func authentication(ctx context.Context, profile Profile, secret string) (ssh.Au
 			return nil, nop, err
 		}
 		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
-		return ssh.PublicKeysCallback(agent.NewClient(connection).Signers), func() { _ = connection.Close() }, nil
+		client := agent.NewClient(connection)
+		return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+			return agentSigners(client, profile.PublicKey)
+		}), func() { _ = connection.Close() }, nil
 	default:
 		return nil, nop, errors.New("invalid authentication method")
 	}

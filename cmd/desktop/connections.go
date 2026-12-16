@@ -39,7 +39,21 @@ func (b *Browser) ServerProfiles(action, previous string, profile remote.Profile
 	return b.workspace.ServerProfiles(action, previous, profile)
 }
 
+func (b *Browser) SFTPHostFingerprint(host string, port int) (string, error) {
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return "", err
+	}
+	defer finish()
+	return remote.SFTPHostFingerprint(ctx, host, port)
+}
+
 func (b *Browser) ConnectServer(profile remote.Profile, secret string) (remote.Directory, error) {
+	key, err := remote.NormalizePublicKey(profile.PublicKey)
+	if err != nil {
+		return remote.Directory{}, err
+	}
+	profile.PublicKey = key
 	ctx, finish, err := b.beginOperation()
 	if err != nil {
 		return remote.Directory{}, err

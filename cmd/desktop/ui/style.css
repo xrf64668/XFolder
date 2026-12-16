@@ -1466,7 +1466,10 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 .server-body summary + .server-fields { margin-top: .4rem; }
 .server-field-row { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: .625rem; }
 .server-address:has(.server-port:not([hidden])) { grid-template-columns: minmax(0, 1fr) min(25%, 6.5rem); }
-.server-fingerprint { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.server-fingerprint { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.server-key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .625rem; }
+.server-key-row button { border: 1px solid var(--line); }
+#ssh-host-check code { user-select: text; overflow-wrap: anywhere; font-size: .8125rem; }
 #servers .server-check { padding: .2rem 0; }
 .server-advanced { border-top: 1px solid var(--line); }
 .server-system-share, .server-directory { padding: .45rem .625rem; border: 1px solid var(--line); border-radius: .5rem; }

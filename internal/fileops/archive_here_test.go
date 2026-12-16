@@ -126,7 +126,7 @@ func TestPublishArchiveContentsRollsBackOnCancellation(t *testing.T) {
 		}
 	}
 	ctx := cancelAfterPublication{t.Context(), filepath.Join(destination, names[0])}
-	if err := publishArchiveContents(ctx, stage, destination); !errors.Is(err, context.Canceled) {
+	if err := publishArchiveContents(ctx, stage, LocalItem{}, ArchiveDestination{Directory: destination}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation after the first publication, got %v", err)
 	}
 	for _, name := range names {

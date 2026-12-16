@@ -1669,10 +1669,11 @@ async function runDirectExtraction(index, message, run) {
   }
 }
 function extractArchiveDirect(index, revision, row, parts, folder) {
-  return runDirectExtraction(index, "正在解压…", async api => {
+  return runDirectExtraction(index, "正在解压…", async (api, pane) => {
     const result = folder === undefined
       ? await api.ExtractArchiveHere(index, revision, row, parts)
       : await api.ExtractArchiveToFolder(index, revision, row, parts, folder);
+    if (!result.destination) return pane.status("已取消解压");
     await archiveFinished(index, result, `已解压到 ${result.destination}`);
   });
 }
@@ -1690,12 +1691,13 @@ function extractArchivesToFolders(index, snapshot, rows) {
   return runDirectExtraction(index, `正在解压 ${rows.length} 个压缩包…`, async (api, pane) => {
     const { revision, entries } = snapshot;
     const targets = rows.map(row => ({ row, folder: archiveFolderName(entries[row].name) }));
-    const { completed, failures, skipped } = await api.ExtractArchivesToFolders(index, revision, targets);
+    const { completed, failures, skipped, cancelled = 0 } = await api.ExtractArchivesToFolders(index, revision, targets);
     if (completed) await refreshArchivePanes();
     const failed = failures ?? [];
-    const remaining = rows.length - completed - failed.length;
+    const remaining = rows.length - completed - failed.length - cancelled;
     const summary = [`已解压 ${completed} 个压缩包`];
     if (skipped) summary.push(`已跳过 ${skipped} 个特殊条目或无法还原的链接`);
+    if (cancelled) summary.push(`已取消 ${cancelled} 个`);
     if (failed.length) summary.push(`失败 ${failed.length} 个`);
     if (remaining) summary.push(`未处理 ${remaining} 个`);
     const message = summary.join(" · ");

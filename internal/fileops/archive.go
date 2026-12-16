@@ -103,10 +103,10 @@ func ListZIP(source LocalItem) ([]ArchiveItem, error) {
 }
 
 func ExtractZIP(ctx context.Context, source LocalItem, output string, selection []string) (Result, error) {
-	return extractZIP(ctx, source, filepath.Dir(source.Path), &output, selection)
+	return extractZIP(ctx, source, ArchiveDestination{Directory: filepath.Dir(source.Path), Folder: &output}, selection)
 }
 
-func extractZIP(ctx context.Context, source LocalItem, directory string, output *string, selection []string) (Result, error) {
+func extractZIP(ctx context.Context, source LocalItem, dest ArchiveDestination, selection []string) (Result, error) {
 	file, entries, items, err := inspectZIP(source.Path, source.Info)
 	if err != nil {
 		return Result{}, err
@@ -125,7 +125,7 @@ func extractZIP(ctx context.Context, source LocalItem, directory string, output 
 	if len(found) != len(selected) {
 		return Result{}, errors.New("archive selection changed")
 	}
-	return unpackArchive(ctx, directory, output, func(root *os.Root) error {
+	return unpackArchive(ctx, source, dest, func(root *os.Root) error {
 		for index, item := range items {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -154,18 +154,17 @@ func extractZIP(ctx context.Context, source LocalItem, directory string, output 
 	})
 }
 
-func unpackArchive(ctx context.Context, directory string, output *string, extract func(*os.Root) error) (result Result, operationErr error) {
-	destination := directory
-	if output != nil {
-		if err := validateName(*output); err != nil {
+func unpackArchive(ctx context.Context, source LocalItem, dest ArchiveDestination, extract func(*os.Root) error) (result Result, operationErr error) {
+	destination := dest.path()
+	if dest.Folder != nil {
+		if err := validateName(*dest.Folder); err != nil {
 			return result, err
 		}
-		destination = filepath.Join(directory, *output)
-		if err := requireVacant(destination); err != nil {
+		if err := requireVacant(destination); err != nil && (dest.Confirm == nil || !errors.Is(err, os.ErrExist)) {
 			return result, err
 		}
 	}
-	stage, err := os.MkdirTemp(directory, ".xfolder-extract-")
+	stage, err := os.MkdirTemp(dest.Directory, ".xfolder-extract-")
 	if err != nil {
 		return result, err
 	}
@@ -199,71 +198,20 @@ func unpackArchive(ctx context.Context, directory string, output *string, extrac
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	if output == nil {
-		if err := publishArchiveContents(ctx, stage, directory); err != nil {
+	if dest.Folder != nil {
+		err := renameExclusive(stage, destination)
+		if err == nil {
+			published = true
+			return Result{Destination: destination}, nil
+		}
+		if dest.Confirm == nil || !errors.Is(err, os.ErrExist) {
 			return result, err
 		}
-		return Result{Destination: directory}, nil
 	}
-	if err := renameExclusive(stage, destination); err != nil {
+	if err := publishArchiveContents(ctx, stage, source, dest); err != nil {
 		return result, err
 	}
-	published = true
 	return Result{Destination: destination}, nil
-}
-
-func publishArchiveContents(ctx context.Context, stage, directory string) (operationErr error) {
-	entries, err := os.ReadDir(stage)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := requireVacant(filepath.Join(directory, entry.Name())); err != nil {
-			return err
-		}
-	}
-
-	published := make([]fs.FileInfo, 0, len(entries))
-	defer func() {
-		if operationErr == nil {
-			return
-		}
-		for i := len(published) - 1; i >= 0; i-- {
-			item := published[i]
-			path := filepath.Join(directory, item.Name())
-			info, err := os.Lstat(path)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			if err == nil && !unchanged(item, info) {
-				err = ErrSourceChanged
-			}
-			if err == nil {
-				err = renameExclusive(path, filepath.Join(stage, item.Name()))
-			}
-			if err != nil {
-				operationErr = errors.Join(operationErr, fmt.Errorf("could not roll back extracted item %s: %w", path, err))
-			}
-		}
-	}()
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		name := entry.Name()
-		if err := renameExclusive(filepath.Join(stage, name), filepath.Join(directory, name)); err != nil {
-			return err
-		}
-		published = append(published, info)
-	}
-	return nil
 }
 
 func containsArchiveItem(name string, selected map[string]bool) bool {

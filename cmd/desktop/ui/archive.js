@@ -387,6 +387,7 @@ function bindArchiveDialog(dialog, onFinished, onError) {
           ...Object.fromEntries(["ignoreHidden", "ignoreTemporary", "omitRoot", "recoverCreatedSources"].map(key => [key, form.elements[key].checked])),
           password: password.value, volumeMiB: Number(form.elements.volumeMiB.value), directory: directory.value.trim(),
         }, preset.value);
+      if (browsing && !result.destination) { feedback("已取消解压"); return; }
       dialog.close();
       await onFinished(pane, result);
     } catch (error) {

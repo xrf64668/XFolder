@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"xfolder/internal/browser"
+	"xfolder/internal/fileops"
 )
 
 func TestSkippedArchiveEntriesKeepOriginal(t *testing.T) {
@@ -144,5 +146,24 @@ func writeBatchFixtureZIP(t *testing.T, path, contents string) {
 	}
 	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestArchiveConflictDialog(t *testing.T) {
+	dest := t.TempDir()
+	conflict := fileops.ArchiveConflict{Destination: dest, FirstPath: filepath.Join(dest, "docs", "file.txt"), Files: 2}
+	options := archiveConflictDialog("example.zip", conflict)
+	for _, value := range []string{"example.zip", dest, "file.txt", "覆盖 2 个同名文件"} {
+		if !strings.Contains(options.Message, value) {
+			t.Errorf("missing %q in %q", value, options.Message)
+		}
+	}
+	if runtime.GOOS == "darwin" && (options.DefaultButton != "取消" || options.CancelButton != "取消" || options.Buttons[1] != "覆盖解压") {
+		t.Fatal("expected default cancel and explicit overwrite")
+	}
+	conflict.Files = 0
+	options = archiveConflictDialog("example.zip", conflict)
+	if !strings.Contains(options.Message, "是否合并") || options.Buttons[1] != "合并解压" {
+		t.Fatal("expected a merge prompt")
 	}
 }

@@ -67,11 +67,11 @@ func ExtractArchive(ctx context.Context, source LocalItem, output string, select
 }
 
 func ExtractProtectedArchive(ctx context.Context, source LocalItem, output string, selection []string, password string) (ArchiveExtraction, error) {
-	return extractProtectedArchive(ctx, source, filepath.Dir(source.Path), &output, selection, password)
+	return ExtractArchiveTo(ctx, source, ArchiveDestination{Folder: &output}, selection, password)
 }
 
 func ExtractArchiveHere(ctx context.Context, source LocalItem, password string) (Result, error) {
-	extracted, err := extractProtectedArchive(ctx, source, filepath.Dir(source.Path), nil, nil, password)
+	extracted, err := ExtractArchiveTo(ctx, source, ArchiveDestination{}, nil, password)
 	return extracted.Result, err
 }
 
@@ -79,20 +79,25 @@ func ExtractArchiveToDirectory(ctx context.Context, source LocalItem, directory 
 	if !filepath.IsAbs(directory) {
 		return Result{}, errors.New("archive destination must be an absolute directory")
 	}
-	extracted, err := extractProtectedArchive(ctx, source, directory, nil, nil, password)
+	extracted, err := ExtractArchiveTo(ctx, source, ArchiveDestination{Directory: directory}, nil, password)
 	return extracted.Result, err
 }
 
-func extractProtectedArchive(ctx context.Context, source LocalItem, directory string, output *string, selection []string, password string) (ArchiveExtraction, error) {
+func ExtractArchiveTo(ctx context.Context, source LocalItem, dest ArchiveDestination, selection []string, password string) (ArchiveExtraction, error) {
+	if dest.Directory == "" {
+		dest.Directory = filepath.Dir(source.Path)
+	} else if !filepath.IsAbs(dest.Directory) {
+		return ArchiveExtraction{}, errors.New("archive destination must be an absolute directory")
+	}
 	if password != "" || sevenZipFormat(source.Path) {
-		return extractSevenZip(ctx, source, directory, output, selection, password)
+		return extractSevenZip(ctx, source, dest, selection, password)
 	}
 	if strings.HasSuffix(strings.ToLower(source.Path), ".zip") {
-		result, err := extractZIP(ctx, source, directory, output, selection)
+		result, err := extractZIP(ctx, source, dest, selection)
 		return ArchiveExtraction{Result: result}, err
 	}
 	skipped := 0
-	result, err := unpackArchive(ctx, directory, output, func(root *os.Root) error {
+	result, err := unpackArchive(ctx, source, dest, func(root *os.Root) error {
 		var links []ArchiveItem
 		selected := make(map[string]bool, len(selection))
 		found := make(map[string]bool, len(selection))

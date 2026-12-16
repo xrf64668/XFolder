@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,7 @@ type ArchiveFolderFailure struct {
 }
 
 type ArchiveBatchResult struct {
+	Cancelled int                    `json:"cancelled"`
 	Completed int                    `json:"completed"`
 	Skipped   int                    `json:"skipped,omitempty"`
 	Failures  []ArchiveFolderFailure `json:"failures"`
@@ -124,6 +126,52 @@ func (b *Browser) PreviewArchive(pane int, revision uint64, row int, parts []str
 	return fileops.PreviewArchive(ctx, fileops.LocalItem{Path: path, Info: info}, min(10000, max(1, limit)))
 }
 
+func archiveConflictDialog(name string, conflict fileops.ArchiveConflict) wailsruntime.MessageDialogOptions {
+	action := "合并解压"
+	question := fmt.Sprintf("解压「%s」时遇到同名文件夹，是否合并？", name)
+	if conflict.Files > 0 {
+		action = "覆盖解压"
+		question = fmt.Sprintf("解压「%s」将覆盖 %d 个同名文件，是否继续？", name, conflict.Files)
+	}
+	message := question + "\n\n目标目录  " + conflict.Destination
+	if conflict.Files > 0 {
+		relative, err := filepath.Rel(conflict.Destination, conflict.FirstPath)
+		if err != nil {
+			relative = conflict.FirstPath
+		}
+		if conflict.Files > 1 {
+			relative += fmt.Sprintf(" 等 %d 项", conflict.Files)
+		}
+		message += "\n同名文件  " + relative
+	}
+	message += "\n\n其他文件会保留。"
+	options := wailsruntime.MessageDialogOptions{
+		Type: wailsruntime.QuestionDialog, Title: "确认解压", Message: message,
+		Buttons: []string{"取消", action}, DefaultButton: "取消", CancelButton: "取消",
+	}
+	// Wails uses the system Yes/No buttons outside macOS.
+	if runtime.GOOS != "darwin" {
+		options.DefaultButton, options.CancelButton = "No", "No"
+		if runtime.GOOS == "linux" {
+			// GTK receives the Wails message as a format string.
+			options.Message = strings.ReplaceAll(message, "%", "%%")
+		}
+	}
+	return options
+}
+
+func (b *Browser) archiveDestination(source fileops.LocalItem, folder *string, directory string) fileops.ArchiveDestination {
+	dest := fileops.ArchiveDestination{Directory: directory, Folder: folder}
+	if b.ctx != nil {
+		dest.Confirm = func(conflict fileops.ArchiveConflict) (bool, error) {
+			options := archiveConflictDialog(filepath.Base(source.Path), conflict)
+			answer, err := wailsruntime.MessageDialog(b.ctx, options)
+			return answer == options.Buttons[1] || answer == "Yes", err
+		}
+	}
+	return dest
+}
+
 func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string, items []string, password, preset string, recoverSource bool) (ArchiveResult, error) {
 	var result ArchiveResult
 	ctx, finish, err := b.beginOperation()
@@ -137,9 +185,12 @@ func (b *Browser) ExtractArchive(pane int, revision uint64, row int, name string
 	}
 	var extracted fileops.ArchiveExtraction
 	err = b.withArchivePassword(ctx, password, preset, func(candidate string) (bool, error) {
-		extracted, err = fileops.ExtractProtectedArchive(ctx, source, name, items, candidate)
+		extracted, err = fileops.ExtractArchiveTo(ctx, source, b.archiveDestination(source, &name, ""), items, candidate)
 		return extracted.StagePath == "", err
 	})
+	if err == fileops.ErrArchiveDeclined {
+		return ArchiveResult{}, nil
+	}
 	result.Result = extracted.Result
 	if err != nil || !recoverSource || len(items) != 0 {
 		return result, err
@@ -204,6 +255,10 @@ func (b *Browser) ExtractArchivesToFolders(pane int, revision uint64, targets []
 		if job.err == nil {
 			var extracted fileops.Result
 			extracted, job.err = b.extractArchiveSourceDirect(ctx, job.source, &target.Folder, "")
+			if job.err == nil && extracted.Destination == "" {
+				result.Cancelled++
+				continue
+			}
 			if job.err == nil {
 				result.Skipped += extracted.Skipped
 			}
@@ -248,18 +303,13 @@ func (b *Browser) extractArchiveSourceDirect(ctx context.Context, source fileops
 	}
 	var result fileops.Result
 	err := b.withArchivePassword(ctx, "", "", func(password string) (bool, error) {
-		var err error
-		switch {
-		case directory != "":
-			result, err = fileops.ExtractArchiveToDirectory(ctx, source, directory, password)
-		case folder == nil:
-			result, err = fileops.ExtractArchiveHere(ctx, source, password)
-		default:
-			extracted, extractErr := fileops.ExtractProtectedArchive(ctx, source, *folder, nil, password)
-			result, err = extracted.Result, extractErr
-		}
+		extracted, err := fileops.ExtractArchiveTo(ctx, source, b.archiveDestination(source, folder, directory), nil, password)
+		result = extracted.Result
 		return result.StagePath == "", err
 	})
+	if err == fileops.ErrArchiveDeclined {
+		return fileops.Result{}, nil
+	}
 	if errors.Is(err, fileops.ErrArchivePassword) {
 		err = errors.New("压缩包需要密码，请通过「解压…」输入密码")
 	} else if errors.Is(err, os.ErrExist) {

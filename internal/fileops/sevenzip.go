@@ -224,15 +224,7 @@ func parseSevenZipCatalog(input io.Reader) ([]ArchiveItem, bool, error) {
 	return result, split, nil
 }
 
-func extractSevenZip(ctx context.Context, source LocalItem, directory string, output *string, selection []string, password string) (ArchiveExtraction, error) {
-	if output != nil {
-		if err := validateName(*output); err != nil {
-			return ArchiveExtraction{}, err
-		}
-		if err := requireVacant(filepath.Join(directory, *output)); err != nil {
-			return ArchiveExtraction{}, err
-		}
-	}
+func extractSevenZip(ctx context.Context, source LocalItem, dest ArchiveDestination, selection []string, password string) (ArchiveExtraction, error) {
 	items, split, err := readSevenZipCatalog(ctx, source, password)
 	if err != nil {
 		return ArchiveExtraction{}, err
@@ -254,7 +246,7 @@ func extractSevenZip(ctx context.Context, source LocalItem, directory string, ou
 	if err != nil {
 		return ArchiveExtraction{}, err
 	}
-	result, err := unpackArchive(ctx, directory, output, func(root *os.Root) error {
+	result, err := unpackArchive(ctx, source, dest, func(root *os.Root) error {
 		for _, item := range items {
 			if len(selected) != 0 && !containsArchiveItem(item.Name, selected) {
 				continue

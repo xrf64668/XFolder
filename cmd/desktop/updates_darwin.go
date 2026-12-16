@@ -6,6 +6,7 @@ package main
 char *xfolderCopyUpdateProxy(const char *origin);
 int xfolderOtherUpdateInstance(const char *bundle);
 void xfolderShowUpdateError(const char *message);
+char *xfolderRelaunchUpdatedApp(const char *bundle, const char *statePath);
 */
 import "C"
 
@@ -161,8 +162,11 @@ func startMacUpdateHelper(dir *os.File, original os.FileInfo, bundle, staging, s
 		return err
 	}
 	defer stage.Close()
-	cmd := exec.Command(filepath.Join(bundle, macUpdateExecutable), "--finish-mac-update",
-		strconv.Itoa(os.Getpid()), filepath.Base(staging), statePath, version)
+	// Run the same signed executable outside the .app so Launch Services
+	// does not see the updater itself as the instance it should activate.
+	helper := macUpdateHelperPath(bundle, staging)
+	cmd := exec.Command(helper, "--finish-mac-update",
+		strconv.Itoa(os.Getpid()), filepath.Base(staging), statePath, version, bundle)
 	cmd.ExtraFiles = []*os.File{dir, installed, stage}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -171,17 +175,37 @@ func startMacUpdateHelper(dir *os.File, original os.FileInfo, bundle, staging, s
 	return nil
 }
 
+func macUpdateHelperPath(bundle, staging string) string {
+	installed := filepath.Join(bundle, macUpdateExecutable)
+	helper := filepath.Join(staging, "xfolder-update")
+	if err := os.Link(installed, helper); err != nil {
+		// Keep updates available on volumes without hard links.
+		return installed
+	}
+	return helper
+}
+
 func finishMacUpdate(args []string) (err error) {
-	if len(args) != 4 || filepath.Base(args[1]) != args[1] || !strings.HasPrefix(args[1], ".xfolder-update-") {
+	if len(args) != 5 || !filepath.IsAbs(args[4]) || filepath.Ext(args[4]) != ".app" ||
+		filepath.Base(args[1]) != args[1] || !strings.HasPrefix(args[1], ".xfolder-update-") {
 		return errors.New("无效的更新请求。")
 	}
 	parent, err := strconv.Atoi(args[0])
 	if err != nil || parent <= 1 {
 		return errors.New("无效的更新进程。")
 	}
-	bundle, err := installedMacBundle()
+	bundle := args[4]
+	executable, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	helper, err := os.Stat(executable)
+	if err != nil {
+		return err
+	}
+	binary, err := os.Lstat(filepath.Join(bundle, macUpdateExecutable))
+	if err != nil || !binary.Mode().IsRegular() || !os.SameFile(helper, binary) {
+		return errors.New("更新助手与当前应用不匹配。")
 	}
 	// Match the handles handed off by startMacUpdateHelper, even if the
 	// paths have been renamed while the old process was shutting down.
@@ -316,17 +340,21 @@ func verifyMacUpdateBundle(ctx context.Context, bundle, version, requirement str
 	return err
 }
 
-func replaceMacUpdate(bundle, candidate, statePath string, original os.FileInfo) (preserveBackup bool, err error) {
-	relaunch := func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		args := []string{bundle}
-		if statePath != "" {
-			args = append(args, "--args", "--state", statePath)
-		}
-		_, err := runMacUpdateTool(ctx, "/usr/bin/open", args...)
-		return err
+func relaunchMacUpdate(bundle, statePath string) error {
+	path := C.CString(bundle)
+	defer C.free(unsafe.Pointer(path))
+	state := C.CString(statePath)
+	defer C.free(unsafe.Pointer(state))
+	failure := C.xfolderRelaunchUpdatedApp(path, state)
+	if failure == nil {
+		return nil
 	}
+	defer C.free(unsafe.Pointer(failure))
+	return errors.New(C.GoString(failure))
+}
+
+func replaceMacUpdate(bundle, candidate, statePath string, original os.FileInfo) (preserveBackup bool, err error) {
+	relaunch := func() error { return relaunchMacUpdate(bundle, statePath) }
 	info, err := os.Lstat(bundle)
 	if err != nil || !os.SameFile(info, original) {
 		return false, errors.New("安装位置已变化，请重新打开 XFolder 后检查更新。")
@@ -334,7 +362,17 @@ func replaceMacUpdate(bundle, candidate, statePath string, original os.FileInfo)
 	if macOtherUpdateInstance(bundle) {
 		return false, errors.New("请关闭其他 XFolder 窗口后重试。")
 	}
-	return swapMacContents(bundle, candidate, relaunch)
+	return publishMacUpdate(bundle, candidate, relaunch)
+}
+
+func publishMacUpdate(bundle, candidate string, relaunch func() error) (bool, error) {
+	// After verification keep the rollback copy out of Launch Services'
+	// application search while the updated bundle is being opened.
+	payload := filepath.Join(filepath.Dir(candidate), "payload")
+	if err := unix.RenamexNp(candidate, payload, unix.RENAME_EXCL); err != nil {
+		return false, errors.Join(err, relaunch())
+	}
+	return swapMacContents(bundle, payload, relaunch)
 }
 
 // Keep the directory bookmarked by the Dock. All signed files live together

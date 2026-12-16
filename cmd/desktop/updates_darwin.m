@@ -1,3 +1,4 @@
+#import <CoreServices/CoreServices.h>
 #import <AppKit/AppKit.h>
 #import <CFNetwork/CFNetwork.h>
 #include <string.h>
@@ -46,4 +47,39 @@ void xfolderShowUpdateError(const char *message) {
     CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, NULL, NULL, NULL,
                                    CFSTR("XFolder 更新失败"), detail, NULL, NULL, NULL, NULL);
     CFRelease(detail);
+}
+
+// Called only by the command-line updater, after the previous GUI has exited.
+char *xfolderRelaunchUpdatedApp(const char *bundle, const char *statePath) {
+    @autoreleasepool {
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSString *path = [fm stringWithFileSystemRepresentation:bundle length:strlen(bundle)];
+        NSURL *url = [NSURL fileURLWithPath:path isDirectory:YES];
+        NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
+        configuration.addsToRecentItems = NO;
+        configuration.createsNewApplicationInstance = NO;
+        configuration.allowsRunningApplicationSubstitution = NO;
+        if (statePath[0]) {
+            NSString *state = [fm stringWithFileSystemRepresentation:statePath length:strlen(statePath)];
+            configuration.arguments = @[@"--state", state];
+        }
+
+        // The outer directory and its Dock bookmark intentionally survive the
+        // swap. Refresh the registration for that exact path, also on rollback.
+        LSRegisterURL((CFURLRef)url, true);
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        __block char *failure = NULL;
+        [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration
+            completionHandler:^(NSRunningApplication *app, NSError *error) {
+                if (!app || error) {
+                    failure = strdup((error.localizedDescription ?: @"无法启动 XFolder。").UTF8String);
+                }
+                dispatch_semaphore_signal(done);
+            }];
+        // NSWorkspace calls the completion on a concurrent queue. Wait for its
+        // decision before allowing rollback or deleting the previous version.
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        dispatch_release(done);
+        return failure;
+    }
 }

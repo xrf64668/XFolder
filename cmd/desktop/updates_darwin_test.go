@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -28,8 +29,11 @@ func TestMacUpdateKeepsDockDirectory(t *testing.T) {
 			}
 			calls := 0
 			launchError := errors.New("launch failed")
-			preserve, err := swapMacContents(bundle, candidate, func() error {
+			preserve, err := publishMacUpdate(bundle, candidate, func() error {
 				calls++
+				if _, err := os.Lstat(candidate); !os.IsNotExist(err) {
+					t.Fatal("rollback copy is still discoverable as a second .app")
+				}
 				now, err := os.Stat(bundle)
 				if err != nil || !os.SameFile(original, now) {
 					t.Fatal("replaced the directory bookmarked by the Dock")
@@ -71,5 +75,51 @@ func TestMacUpdateRejectsLinkedContents(t *testing.T) {
 		return nil
 	}); err == nil {
 		t.Fatal("accepted symlink")
+	}
+}
+
+func TestMacUpdateHelperOutsideBundle(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("XFOLDER_TEST_UPDATE_CHILD") == "1" {
+		if filepath.Base(executable) != "xfolder-update" {
+			t.Fatalf("unexpected helper executable %q", executable)
+		}
+		return
+	}
+	root := t.TempDir()
+	stage := filepath.Join(root, ".xfolder-update-test")
+	bundle := filepath.Join(root, "XFolder.app")
+	installed := filepath.Join(bundle, macUpdateExecutable)
+	for _, dir := range []string{stage, filepath.Dir(installed)} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(executable, installed); err != nil {
+		t.Fatal(err)
+	}
+	helper := macUpdateHelperPath(bundle, stage)
+	if filepath.Dir(helper) != stage {
+		t.Fatalf("expected helper in staging, got %s", helper)
+	}
+	original, err := os.Stat(installed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := os.Lstat(helper)
+	if err != nil || !os.SameFile(original, linked) {
+		t.Fatal("updater is not the installed executable")
+	}
+	cmd := exec.Command(helper, "-test.run=^TestMacUpdateHelperOutsideBundle$")
+	cmd.Env = append(os.Environ(), "XFOLDER_TEST_UPDATE_CHILD=1")
+	if log, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("helper failed: %s: %v", log, err)
+	}
+	// Never execute an existing file at the helper path when linking fails.
+	if got := macUpdateHelperPath(bundle, stage); got != installed {
+		t.Fatalf("unexpected fallback %s", got)
 	}
 }

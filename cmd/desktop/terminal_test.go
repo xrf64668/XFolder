@@ -99,11 +99,15 @@ func TestTerminalInteractive(t *testing.T) {
 		t.Logf("observed %q", want)
 	}
 	if windows {
-		// Require computed results so command-line echo cannot pass the test.
-		write("Write-Output ('cwd=' + ($pwd.Path -eq $env:PWD))\r")
-		expect("cwd=True")
-		write("Write-Output ('tty=' + ![Console]::IsInputRedirected)\r")
-		expect("tty=True")
+		// PowerShell expands short Windows paths. Verify the working
+		// directory by reading a relative file, not by comparing spellings.
+		if err := os.WriteFile(filepath.Join(info.Path, "probe.txt"), []byte("cwd-confirmed"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		write("Get-Content -LiteralPath .\\probe.txt\r")
+		expect("cwd-confirmed")
+		write("Write-Output ('redirected=' + [Console]::IsInputRedirected)\r")
+		expect("redirected=False")
 		write("Write-Output ('size=' + [Console]::WindowWidth + 'x' + [Console]::WindowHeight)\r")
 		expect("size=80x24")
 	} else {

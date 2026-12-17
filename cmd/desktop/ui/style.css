@@ -184,7 +184,7 @@
   --dialog-material: #1A1A1B;
   --control: #050505;
   --ink: #E9E9E9;
-  --secondary: #ACACAF;
+  --secondary: #B8B8BD;
   --disabled: #727276;
   --folder: #B9BFC9;
   --file: #98989D;
@@ -201,6 +201,19 @@
   --selection: color-mix(in srgb, var(--accent) 19%, var(--panel));
   --active-border: color-mix(in srgb, var(--accent) 64%, var(--panel));
 }
+/* Keep light glyphs from looking heavier on dark surfaces in macOS WebKit. */
+:root[data-platform="darwin"][data-theme="dark"] { -webkit-font-smoothing: antialiased; }
+:root[data-theme="dark"] .folder-title { font-weight: 600; letter-spacing: normal; }
+:root[data-theme="dark"] .columns { font-size: .75rem; font-weight: 600; }
+:root[data-theme="dark"] .entry-name { font-weight: 400; }
+:root[data-theme="dark"] .listing[data-view="list"] .entry-name { font-size: .875rem; }
+:root[data-theme="dark"] .entry-detail { font-weight: 500; }
+:root[data-theme="dark"] .entry[aria-pressed="true"] .entry-detail {
+  color: color-mix(in srgb, var(--ink) 75%, var(--secondary));
+}
+:root[data-theme="dark"] .chrome-tool { font-size: .75rem; }
+:root[data-theme="dark"] { --inspector-size: .8125rem; }
+
 :root { --list-row: 2.125rem; }
 :root[data-density="compact"] { --list-row: 1.625rem; }
 :root[data-density="roomy"] { --list-row: 2.875rem; }
@@ -822,9 +835,9 @@ button:disabled .transfer-arrow { color: inherit; }
   font-size: .75rem;
 }
 .count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-inspector { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); min-height: 0; max-height: 30vh; gap: .625rem; padding: .5rem .875rem; overflow: auto; background: var(--panel); color: var(--secondary); border-top: 1px solid var(--line); font-size: .78125rem; }
+.file-inspector { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); min-height: 0; max-height: 30vh; gap: .625rem; padding: .5rem .875rem; overflow: auto; background: var(--panel); color: var(--secondary); border-top: 1px solid var(--line); font-size: var(--inspector-size, .78125rem); }
 .file-inspector p, .file-inspector pre { margin: 0; }
-.inspector-content { min-width: 0; overflow-wrap: anywhere; font-size: .78125rem; }
+.inspector-content { min-width: 0; overflow-wrap: anywhere; font-size: var(--inspector-size, .78125rem); }
 .inspector-content pre { white-space: pre-wrap; }
 .inspector-content :is(img, video) { display: block; max-width: 100%; max-height: 24vh; object-fit: contain; }
 .inspector-content audio { width: 100%; }
@@ -1471,7 +1484,12 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 }
 @media (prefers-contrast: more) {
   :root, :root[data-theme] { --line: var(--secondary); --active-border: var(--accent); }
-  :root[data-theme="dark"] { --row-line: var(--strong-line); }
+  :root[data-theme="dark"][data-night] {
+    --row-line: var(--strong-line);
+    --ink: #fff;
+    --secondary: #D4D4D8;
+    -webkit-font-smoothing: auto;
+  }
 }
 
 

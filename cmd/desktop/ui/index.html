@@ -649,6 +649,8 @@
       <header class="server-header">
         <span class="server-header-icon" data-icon="server" aria-hidden="true"></span>
         <h2 id="servers-title" tabindex="-1" autofocus>服务器连接</h2>
+        <button type="button" data-server-shell hidden data-icon="terminal" aria-expanded="false" aria-controls="server-shell">Shell</button>
+        <button type="button" data-server-settings hidden>连接配置</button>
         <button type="button" data-server-dock title="停靠在本地窗格旁">停靠</button>
         <button type="button" class="server-dismiss" data-icon="close" aria-label="关闭" title="关闭"></button>
       </header>
@@ -721,60 +723,88 @@
             </div>
           </div>
         </details>
-        <div class="server-transfer-target" data-server-local-drop>
-          <p><span>本地窗格</span> <span class="server-local-target"></span></p>
-          <button type="button" data-server-drag-local draggable="true" hidden></button>
-        </div>
-        <section class="server-directory" hidden aria-label="远程目录">
-          <div class="server-directory-heading">
-            <h3 data-server-connected></h3>
+        <section class="server-directory" hidden aria-label="服务器文件">
+          <div class="server-panes">
+            <section class="server-files server-transfer-target" data-server-local-drop aria-label="本地文件">
+              <div class="server-directory-heading">
+                <h3 data-icon="desktop">本地 <small data-local-count></small></h3>
+                <button type="button" data-server-upload>上传 →</button>
+              </div>
+              <div class="server-directory-navigation">
+                <button type="button" data-local-parent aria-label="本地上一级" title="上一级">↑</button>
+                <input name="localPath" aria-label="本地路径" spellcheck="false">
+                <button type="button" data-local-go>前往</button>
+                <button type="button" data-local-refresh data-icon="refresh" aria-label="刷新本地目录" title="刷新"></button>
+              </div>
+              <ul class="local-items library-list"></ul>
+            </section>
+            <section class="server-files server-transfer-target" data-server-remote-drop aria-label="远程文件">
+              <div class="server-directory-heading">
+                <h3 data-icon="server">远程 <small data-remote-count></small></h3>
+                <button type="button" data-server-download>← 下载</button>
+              </div>
+              <div class="server-directory-navigation">
+                <button type="button" data-server-parent aria-label="远程上一级" title="上一级">↑</button>
+                <input name="remotePath" aria-label="远程路径" spellcheck="false">
+                <button type="button" data-server-go>前往</button>
+                <button type="button" data-server-refresh data-icon="refresh" aria-label="刷新远程目录" title="刷新"></button>
+              </div>
+              <ul class="server-items library-list"></ul>
+            </section>
+          </div>
+          <div class="server-actions">
+            <details class="server-more">
+              <summary>更多操作</summary>
+              <label class="server-check"><input type="checkbox" name="moveFiles"> 传输成功后，将原件保留到恢复区</label>
+              <div class="template-buttons" data-remote-move-group>
+                <label>本服务器目标目录<input name="moveDirectory" spellcheck="false" placeholder="/目标目录"></label>
+                <button type="button" data-server-move>移动远程所选</button>
+              </div>
+              <div class="template-buttons">
+                <button type="button" data-server-preview>预览文本</button>
+                <button type="button" data-server-preview-clear hidden>清空预览</button>
+                <button type="button" data-server-edit hidden>编辑文本</button>
+                <button type="button" data-server-external-open disabled>用默认编辑器打开草稿</button>
+              </div>
+              <pre class="server-preview shelf-digests" hidden></pre>
+              <section class="server-edit" hidden>
+                <label>远程文本草稿<textarea name="serverText" rows="9" spellcheck="false"></textarea></label>
+                <div class="template-buttons">
+                  <button type="button" data-server-save-text>保存到服务器</button>
+                  <button type="button" data-server-discard-text>放弃草稿</button>
+                </div>
+              </section>
+              <div class="template-buttons" data-server-external-actions hidden>
+                <button type="button" data-server-external-publish>提交外部草稿</button>
+                <button type="button" data-server-external-keep>保留为本地草稿</button>
+              </div>
+              <button type="button" data-server-shelf>加入暂存架</button>
+              <details class="server-share" hidden>
+                <summary>公开分享链接</summary>
+                <p>任何获得链接的人都可能访问此文件，有效期由存储服务决定。</p>
+                <button type="button" data-server-share>生成公开链接</button>
+                <label data-server-link hidden>分享链接<input name="publicLink" type="url" readonly></label>
+                <button type="button" data-server-copy-link hidden>拷贝链接</button>
+              </details>
+              <details class="server-copy" hidden>
+                <summary>传输所选文件到另一台服务器</summary>
+                <label>目标服务器<select name="copyProfile"></select></label>
+                <label>目标目录<input name="copyDirectory" spellcheck="false" placeholder="绝对路径"></label>
+                <label>目标密码或私钥口令<input name="copySecret" type="password" autocomplete="off"></label>
+                <button type="button" data-server-copy disabled>确认复制</button>
+              </details>
+            </details>
             <button type="button" data-server-disconnect>断开</button>
           </div>
-          <div class="server-directory-navigation">
-            <label>远程路径<input name="remotePath" spellcheck="false"></label>
-            <div class="template-buttons"><button type="button" data-server-go>前往</button><button type="button" data-server-parent>上一级</button></div>
-          </div>
-          <div class="server-transfer-target" data-server-remote-drop>
-            <ul class="server-items library-list"></ul>
-          </div>
-          <label class="server-check"><input type="checkbox" name="moveFiles"> 传输成功后，将原件保留到恢复区</label>
-          <div class="template-buttons" data-remote-move-group>
-            <label>本服务器目标目录<input name="moveDirectory" spellcheck="false" placeholder="/目标目录"></label>
-            <button type="button" data-server-move>移动远程所选</button>
-          </div>
-          <div class="template-buttons">
-            <button type="button" data-server-preview>预览文本</button>
-            <button type="button" data-server-preview-clear hidden>清空预览</button>
-            <button type="button" data-server-edit hidden>编辑文本</button>
-            <button type="button" data-server-external-open disabled>用默认编辑器打开草稿</button>
-          </div>
-          <pre class="server-preview shelf-digests" hidden></pre>
-          <section class="server-edit" hidden>
-            <label>远程文本草稿<textarea name="serverText" rows="9" spellcheck="false"></textarea></label>
-            <div class="template-buttons">
-              <button type="button" data-server-save-text>保存到服务器</button>
-              <button type="button" data-server-discard-text>放弃草稿</button>
+          <section id="server-shell" class="server-shell" hidden aria-label="远程 Shell">
+            <div class="terminal-divider" title="拖动调整终端高度"></div>
+            <div class="terminal-tools">
+              <strong data-icon="terminal">SSH</strong><span data-shell-name></span>
+              <button type="button" data-icon="collapse" data-shell-hide title="收起 Shell" aria-label="收起 Shell"></button>
+              <button type="button" data-icon="close" data-shell-end title="结束 Shell" aria-label="结束 Shell"></button>
             </div>
+            <div class="terminal-views"></div>
           </section>
-          <div class="template-buttons" data-server-external-actions hidden>
-            <button type="button" data-server-external-publish>提交外部草稿</button>
-            <button type="button" data-server-external-keep>保留为本地草稿</button>
-          </div>
-          <div class="template-buttons"><button type="button" data-server-download>下载所选到本地窗格</button><button type="button" data-server-shelf>加入暂存架</button><button type="button" data-server-upload>上传本地所选</button></div>
-          <details class="server-share" hidden>
-            <summary>公开分享链接</summary>
-            <p>任何获得链接的人都可能访问此文件，有效期由存储服务决定。</p>
-            <button type="button" data-server-share>生成公开链接</button>
-            <label data-server-link hidden>分享链接<input name="publicLink" type="url" readonly></label>
-            <button type="button" data-server-copy-link hidden>拷贝链接</button>
-          </details>
-          <details class="server-copy" hidden>
-            <summary>传输所选文件到另一台服务器</summary>
-            <label>目标服务器<select name="copyProfile"></select></label>
-            <label>目标目录<input name="copyDirectory" spellcheck="false" placeholder="绝对路径"></label>
-            <label>目标密码或私钥口令<input name="copySecret" type="password" autocomplete="off"></label>
-            <button type="button" data-server-copy disabled>确认复制</button>
-          </details>
         </section>
       </div>
       <footer class="server-footer">

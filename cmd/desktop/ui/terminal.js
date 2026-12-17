@@ -1,5 +1,70 @@
 "use strict";
 
+function terminalAppearance() {
+  const style = getComputedStyle(document.documentElement);
+  const color = name => style.getPropertyValue(name).trim();
+  const light = document.documentElement.dataset.theme !== "dark";
+  return {
+    fontSize: Math.round(parseFloat(style.fontSize) * 0.875),
+    theme: {
+      background: color("--panel"), foreground: color("--ink"), cursor: color("--accent"),
+      selectionBackground: "#528bff55",
+      ...(light && { green: "#137746", yellow: "#916100", blue: "#1d4ed8", cyan: "#087785" }),
+    },
+  };
+}
+
+async function receiveTerminal(session, report, close) {
+  const api = window.go.main.Browser;
+  try {
+    while (!session.closed) {
+      const chunk = await api.ReadTerminal(session.id);
+      if (!chunk || session.closed) break;
+      // Wait for the parser before pulling more output, including in hidden tabs.
+      const bytes = Uint8Array.from(atob(chunk), char => char.charCodeAt(0));
+      await new Promise(resolve => session.term.write(bytes, resolve));
+    }
+  } catch (error) {
+    if (!session.closed) report(String(error));
+  } finally {
+    close(session);
+  }
+}
+
+function bindTerminalInput(session, started, isActive, report) {
+  const api = window.go.main.Browser;
+  const term = session.term;
+  // Serialize keypresses and resizes, even if the shell is still starting.
+  let pending = started.catch(() => null);
+  function send(action) {
+    pending = pending.then(async info => {
+      if (info && !session.closed) {
+        try { await action(info.id); }
+        catch (error) { if (!session.closed) report(String(error)); }
+      }
+      return info;
+    });
+  }
+  term.onData(data => send(id => api.WriteTerminal(id, data)));
+  term.onResize(({ cols, rows }) => send(id => api.ResizeTerminal(id, cols, rows)));
+  term.attachCustomKeyEventHandler(event => {
+    if (event.type !== "keydown" || !(event.metaKey || (event.ctrlKey && event.shiftKey))) return true;
+    if (event.code === "KeyC" && term.hasSelection()) {
+      event.preventDefault();
+      window.runtime.ClipboardSetText(term.getSelection()).catch(error => report(String(error)));
+      return false;
+    }
+    if (event.code === "KeyV") {
+      event.preventDefault();
+      window.runtime.ClipboardGetText().then(text => {
+        if (!session.closed && isActive()) term.paste(text);
+      }).catch(error => report(String(error)));
+      return false;
+    }
+    return true;
+  });
+}
+
 function bindTerminalPanel(currentPane, report) {
   const panel = document.querySelector("#terminal-panel");
   const toggleButton = document.querySelector('[data-chrome-command="terminal"]');
@@ -14,26 +79,12 @@ function bindTerminalPanel(currentPane, report) {
   let lastShown;
   let collapsedPath;
 
-  function appearance() {
-    const style = getComputedStyle(document.documentElement);
-    const color = name => style.getPropertyValue(name).trim();
-    const light = document.documentElement.dataset.theme !== "dark";
-    return {
-      fontSize: Math.round(parseFloat(style.fontSize) * 0.875),
-      theme: {
-        background: color("--panel"), foreground: color("--ink"), cursor: color("--accent"),
-        selectionBackground: "#528bff55",
-        ...(light && { green: "#137746", yellow: "#916100", blue: "#1d4ed8", cyan: "#087785" }),
-      },
-    };
-  }
-
   function fit() {
     if (!panel.hidden && active && views.clientWidth && views.clientHeight) active.fit.fit();
   }
   new ResizeObserver(fit).observe(views);
   new MutationObserver(() => {
-    const options = appearance();
+    const options = terminalAppearance();
     for (const session of sessions) session.term.options = options;
     fit();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
@@ -88,22 +139,6 @@ function bindTerminalPanel(currentPane, report) {
     else updateStatus();
   }
 
-  async function receive(session) {
-    try {
-      while (!session.closed) {
-        const chunk = await api.ReadTerminal(session.id);
-        if (!chunk || session.closed) break;
-        // Wait for the parser before pulling more output, including in hidden tabs.
-        const bytes = Uint8Array.from(atob(chunk), char => char.charCodeAt(0));
-        await new Promise(resolve => session.term.write(bytes, resolve));
-      }
-    } catch (error) {
-      if (!session.closed) report(session.index, String(error));
-    } finally {
-      close(session);
-    }
-  }
-
   async function open(index, snapshot, row = -1, bookmark = "") {
     if (!bookmark && (!snapshot || snapshot.missingPath)) return;
     const view = document.createElement("div");
@@ -111,7 +146,7 @@ function bindTerminalPanel(currentPane, report) {
     tab.type = "button";
     tab.textContent = "启动中…";
     const term = new Terminal({
-      ...appearance(), fontFamily: 'Menlo, Consolas, "Liberation Mono", monospace',
+      ...terminalAppearance(), fontFamily: 'Menlo, Consolas, "Liberation Mono", monospace',
       cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5,
     });
     const fitAddon = new FitAddon.FitAddon();
@@ -125,35 +160,7 @@ function bindTerminalPanel(currentPane, report) {
       term.open(view);
       show(session);
       const started = api.StartTerminal(index, snapshot?.revision ?? 0, row, bookmark, term.cols, term.rows);
-      // Serialize keypresses and resizes, even if the shell is still starting.
-      let pending = started.catch(() => null);
-      function send(action) {
-        pending = pending.then(async info => {
-          if (info && !session.closed) {
-            try { await action(info.id); }
-            catch (error) { if (!session.closed) report(index, String(error)); }
-          }
-          return info;
-        });
-      }
-      term.onData(data => send(id => api.WriteTerminal(id, data)));
-      term.onResize(({ cols, rows }) => send(id => api.ResizeTerminal(id, cols, rows)));
-      term.attachCustomKeyEventHandler(event => {
-        if (event.type !== "keydown" || !(event.metaKey || (event.ctrlKey && event.shiftKey))) return true;
-        if (event.code === "KeyC" && term.hasSelection()) {
-          event.preventDefault();
-          window.runtime.ClipboardSetText(term.getSelection()).catch(error => report(index, String(error)));
-          return false;
-        }
-        if (event.code === "KeyV") {
-          event.preventDefault();
-          window.runtime.ClipboardGetText().then(text => {
-            if (!session.closed && active === session) term.paste(text);
-          }).catch(error => report(index, String(error)));
-          return false;
-        }
-        return true;
-      });
+      bindTerminalInput(session, started, () => active === session, error => report(index, error));
       const info = await started;
       if (session.closed) return await api.CloseTerminal(info.id);
       session.id = info.id;
@@ -161,7 +168,7 @@ function bindTerminalPanel(currentPane, report) {
       const name = info.path.split(/[\\/]/).pop() || info.path;
       tab.textContent = sessions.some(item => item.tab.textContent === name) ? name + " · " + info.id : name;
       tab.title = info.shell + " · " + info.path;
-      receive(session);
+      receiveTerminal(session, error => report(index, error), close);
     } catch (error) {
       close(session);
       report(index, String(error?.message ?? error));
@@ -210,4 +217,81 @@ function bindTerminalPanel(currentPane, report) {
     setHeight(panel.offsetHeight + (event.key === "ArrowUp" ? 24 : -24));
   });
   return { open, toggle, updateAvailability };
+}
+
+function bindServerShell(dialog, report) {
+  const panel = dialog.querySelector(".server-shell");
+  const toggle = dialog.querySelector("[data-server-shell]");
+  const view = panel.querySelector(".terminal-views");
+  const api = window.go.main.Browser;
+  const fail = error => report(String(error?.message ?? error), true);
+  let current;
+  let connection;
+
+  function fit() {
+    if (current && view.clientWidth && view.clientHeight) current.fit.fit();
+  }
+  new ResizeObserver(fit).observe(view);
+  new MutationObserver(() => {
+    if (current) current.term.options = terminalAppearance();
+    fit();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  function display(visible) {
+    panel.hidden = !visible;
+    toggle.setAttribute("aria-expanded", String(visible));
+    if (visible) {
+      fit();
+      current?.term.focus();
+    }
+  }
+  function close(session) {
+    if (!session || session !== current) return;
+    current = null;
+    session.closed = true;
+    if (session.id) api.CloseTerminal(session.id).catch(fail);
+    session.term.dispose();
+    view.replaceChildren();
+    display(false);
+  }
+  toggle.addEventListener("click", async () => {
+    if (!connection) return;
+    if (current) return display(panel.hidden);
+    report("");
+    const term = new Terminal({
+      ...terminalAppearance(), fontFamily: 'Menlo, Consolas, "Liberation Mono", monospace',
+      cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5,
+    });
+    const session = { term, fit: new FitAddon.FitAddon() };
+    current = session;
+    try {
+      term.loadAddon(session.fit);
+      panel.hidden = false;
+      term.open(view);
+      display(true);
+      const started = api.StartServerShell(connection, term.cols, term.rows);
+      bindTerminalInput(session, started, () => !panel.hidden && dialog.open, fail);
+      const info = await started;
+      if (session.closed) return await api.CloseTerminal(info.id);
+      session.id = info.id;
+      receiveTerminal(session, fail, close);
+    } catch (error) {
+      if (!session.closed) fail(error);
+      close(session);
+    }
+  });
+  view.addEventListener("keydown", event => event.stopPropagation());
+  panel.querySelector("[data-shell-hide]").onclick = () => display(false);
+  panel.querySelector("[data-shell-end]").onclick = () => close(current);
+  const divider = panel.querySelector(".terminal-divider");
+  divider.onpointerdown = e => { if (!e.button) divider.setPointerCapture(e.pointerId); };
+  divider.onpointermove = e => {
+    if (divider.hasPointerCapture(e.pointerId)) panel.style.setProperty("--shell-height", (panel.getBoundingClientRect().bottom - e.clientY) + "px");
+  };
+  divider.ondblclick = () => panel.style.removeProperty("--shell-height");
+  return (id, name) => {
+    if (connection !== id) close(current);
+    connection = id;
+    toggle.hidden = !id;
+    panel.querySelector("[data-shell-name]").textContent = name;
+  };
 }

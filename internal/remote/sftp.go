@@ -49,6 +49,7 @@ type Entry struct {
 }
 
 type Directory struct {
+	ShellID      string  `json:"shellId,omitempty"`
 	Writable     bool    `json:"writable"`
 	UniqueUpload bool    `json:"uniqueUpload,omitempty"`
 	Movable      bool    `json:"movable,omitempty"`
@@ -59,6 +60,8 @@ type Directory struct {
 }
 
 type Session struct {
+	shellID   string
+	hardlink  bool
 	client    *sftp.Client
 	transport *ssh.Client
 	socket    net.Conn
@@ -185,7 +188,8 @@ func Connect(ctx context.Context, profile Profile, secret string) (*Session, err
 		_ = transport.Close()
 		return nil, err
 	}
-	return &Session{client: client, transport: transport, socket: socket}, nil
+	_, hardlink := client.HasExtension("hardlink@openssh.com")
+	return &Session{shellID: rand.Text(), hardlink: hardlink, client: client, transport: transport, socket: socket}, nil
 }
 
 func passwordLoginError(user string, state *ssh.ClientAuthContext) error {
@@ -292,8 +296,7 @@ func (s *Session) List(ctx context.Context, directory string) (Directory, error)
 	if err != nil {
 		return Directory{}, err
 	}
-	_, writable := s.client.HasExtension("hardlink@openssh.com")
-	contents := Directory{Writable: writable, Movable: true, Path: resolved, Items: make([]Entry, 0, len(entries))}
+	contents := Directory{ShellID: s.shellID, Writable: true, Movable: true, Path: resolved, Items: make([]Entry, 0, len(entries))}
 	for _, entry := range entries {
 		contents.Items = append(contents.Items, Entry{entry.Name(), entry.IsDir(), entry.Mode().IsRegular(), entry.Size()})
 	}
@@ -360,9 +363,6 @@ func (s *Session) ReadPrefix(ctx context.Context, source string, limit int64) ([
 
 func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destination string) (staging string, operationErr error) {
 	defer s.cancelWith(ctx)()
-	if _, ok := s.client.HasExtension("hardlink@openssh.com"); !ok {
-		return "", errors.New("safe upload requires the SFTP hardlink extension for exclusive publication")
-	}
 	if _, err := s.client.Lstat(destination); err == nil {
 		return "", os.ErrExist
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -385,7 +385,11 @@ func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destinat
 	if err != nil {
 		return "", err
 	}
+	renamed := false
 	defer func() {
+		if renamed {
+			return
+		}
 		if err := s.client.Remove(temp); err != nil {
 			staging = temp
 			operationErr = errors.Join(operationErr, fmt.Errorf("could not remove remote staging file %s: %w", temp, err))
@@ -407,5 +411,16 @@ func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destinat
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return "", s.client.Link(temp, destination)
+	if s.hardlink {
+		return "", s.client.Link(temp, destination)
+	}
+	// Standard SFTP rename, unlike PosixRename, must reject an existing target.
+	if _, err := s.client.Lstat(destination); err == nil {
+		return "", os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	err = s.client.Rename(temp, destination)
+	renamed = err == nil
+	return "", err
 }

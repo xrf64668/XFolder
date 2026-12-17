@@ -3,12 +3,15 @@ package main
 import (
 	"encoding/base64"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 
 	pty "github.com/aymanbagabas/go-pty"
+
+	"xfolder/internal/remote"
 )
 
 type terminalPool struct {
@@ -19,7 +22,10 @@ type terminalPool struct {
 }
 
 type terminalSession struct {
-	console   pty.Pty
+	console interface {
+		io.ReadWriteCloser
+		Resize(int, int) error
+	}
 	cmd       *pty.Cmd
 	output    chan string
 	done      chan struct{}
@@ -49,9 +55,16 @@ func terminalShell() (string, []string) {
 	return shell, []string{"-i"}
 }
 
-func (s *terminalSession) resize(cols, rows int) error {
+func validateTerminalSize(cols, rows int) error {
 	if cols < 1 || rows < 1 || cols > 4096 || rows > 4096 {
 		return errors.New("无效的终端尺寸")
+	}
+	return nil
+}
+
+func (s *terminalSession) resize(cols, rows int) error {
+	if err := validateTerminalSize(cols, rows); err != nil {
+		return err
 	}
 	return s.console.Resize(cols, rows)
 }
@@ -98,12 +111,7 @@ func (b *Browser) StartTerminal(pane int, revision uint64, row int, bookmark str
 	if unix, ok := console.(pty.UnixPty); ok {
 		unix.Slave().Close()
 	}
-	pool.next++
-	if pool.sessions == nil {
-		pool.sessions = make(map[int]*terminalSession)
-	}
-	pool.sessions[pool.next] = s
-	go s.read()
+	pool.register(s)
 	go func() {
 		_ = s.cmd.Wait()
 		if runtime.GOOS == "windows" {
@@ -111,6 +119,43 @@ func (b *Browser) StartTerminal(pane int, revision uint64, row int, bookmark str
 		}
 	}()
 	return terminalInfo{pool.next, dir, filepath.Base(shell)}, nil
+}
+
+// register is called with pool.mu held.
+func (pool *terminalPool) register(s *terminalSession) {
+	pool.next++
+	if pool.sessions == nil {
+		pool.sessions = make(map[int]*terminalSession)
+	}
+	pool.sessions[pool.next] = s
+	go s.read()
+}
+
+func (b *Browser) StartServerShell(shellID string, cols, rows int) (terminalInfo, error) {
+	if err := validateTerminalSize(cols, rows); err != nil {
+		return terminalInfo{}, err
+	}
+	current, err := b.activeServer()
+	if err != nil {
+		return terminalInfo{}, err
+	}
+	server, ok := current.(*remote.Session)
+	if !ok {
+		return terminalInfo{}, errors.New("仅 SSH/SFTP 连接支持远程 Shell")
+	}
+	console, err := server.OpenShell(shellID, cols, rows)
+	if err != nil {
+		return terminalInfo{}, err
+	}
+	pool := &b.terminals
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	if pool.stopped || len(pool.sessions) >= 12 {
+		console.Close()
+		return terminalInfo{}, errors.New("无法新建终端，请先关闭其他会话")
+	}
+	pool.register(&terminalSession{console: console, output: make(chan string, 4), done: make(chan struct{})})
+	return terminalInfo{ID: pool.next, Shell: "SSH"}, nil
 }
 
 func (s *terminalSession) closeConsole() {
@@ -172,7 +217,9 @@ func (b *Browser) ResizeTerminal(id, cols, rows int) error {
 
 func (s *terminalSession) stop() {
 	close(s.done)
-	_ = s.cmd.Process.Kill()
+	if s.cmd != nil {
+		_ = s.cmd.Process.Kill()
+	}
 	s.closeConsole()
 }
 

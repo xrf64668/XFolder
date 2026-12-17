@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,6 +19,8 @@ import (
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"xfolder/internal/fileops"
 )
 
 func testSSHKey(t *testing.T) (ed25519.PrivateKey, ssh.Signer) {
@@ -144,8 +148,13 @@ func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig) {
 	}
 	defer conn.Close()
 	go ssh.DiscardRequests(requests)
-	channel, ok := <-channels
-	if !ok || channel.ChannelType() != "session" {
+	for channel := range channels {
+		go serveTestChannel(channel)
+	}
+}
+
+func serveTestChannel(channel ssh.NewChannel) {
+	if channel.ChannelType() != "session" {
 		return
 	}
 	stream, reqs, err := channel.Accept()
@@ -153,14 +162,32 @@ func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig) {
 		return
 	}
 	defer stream.Close()
-	req, ok := <-reqs
-	if !ok || req.Type != "subsystem" {
-		return
-	}
-	_ = req.Reply(true, nil)
-	if server, err := sftp.NewServer(stream, sftp.ReadOnly()); err == nil {
-		defer server.Close()
-		_ = server.Serve()
+	for req := range reqs {
+		switch req.Type {
+		case "subsystem":
+			_ = req.Reply(true, nil)
+			server := sftp.NewRequestServer(stream, sftp.InMemHandler())
+			defer server.Close()
+			_ = server.Serve()
+			return
+		case "pty-req":
+			var pty struct {
+				Term                      string
+				Cols, Rows, Width, Height uint32
+				Modes                     string
+			}
+			_ = req.Reply(ssh.Unmarshal(req.Payload, &pty) == nil && pty.Term == "xterm-256color" && pty.Cols == 90 && pty.Rows == 24, nil)
+		case "shell":
+			_ = req.Reply(true, nil)
+			go io.Copy(stream, stream)
+		case "window-change":
+			var resize struct{ Cols, Rows, Width, Height uint32 }
+			if ssh.Unmarshal(req.Payload, &resize) == nil {
+				fmt.Fprintf(stream, "%dx%d", resize.Cols, resize.Rows)
+			}
+		default:
+			_ = req.Reply(false, nil)
+		}
 	}
 }
 
@@ -208,5 +235,84 @@ func TestPasswordLoginFeedback(t *testing.T) {
 	p.Port = startTestSFTP(t, keyOnly)
 	if _, err := Connect(ctx, p, "local test only"); err == nil || !strings.Contains(err.Error(), "请选择公钥登录") {
 		t.Fatalf("expected key-only prompt, got %v", err)
+	}
+}
+
+func TestShellAndFileTransfer(t *testing.T) {
+	_, host := testSSHKey(t)
+	cfg := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, nil }}
+	cfg.AddHostKey(host)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	server, err := Connect(ctx, Profile{Name: "test", Host: "127.0.0.1", User: "test", Port: startTestSFTP(t, cfg),
+		Protocol: "sftp", Auth: "password", Fingerprint: ssh.FingerprintSHA256(host.PublicKey())}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	dir, err := server.List(ctx, "/")
+	if err != nil || dir.ShellID == "" {
+		t.Fatalf("list: %v", err)
+	}
+	if _, err := server.OpenShell("stale", 90, 24); err == nil {
+		t.Fatal("stale connection accepted")
+	}
+	shell, err := server.OpenShell(dir.ShellID, 90, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(want string) {
+		t.Helper()
+		buf := make([]byte, len(want))
+		if _, err := io.ReadFull(shell, buf); err != nil || string(buf) != want {
+			t.Fatalf("read %q: %v", buf, err)
+		}
+	}
+	if _, err := io.WriteString(shell, "终端\r"); err != nil {
+		t.Fatal(err)
+	}
+	read("终端\r")
+	if err := shell.Resize(101, 33); err != nil {
+		t.Fatal(err)
+	}
+	read("101x33")
+	name := "test.txt"
+	src := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(src, []byte("上下传"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := fileops.LocalItem{Path: src, Info: info}
+	if _, err := UploadFile(ctx, server, item, "/"+name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UploadFile(ctx, server, item, "/"+name); err == nil {
+		t.Fatal("overwrote existing remote file")
+	}
+	server.hardlink = false
+	if _, err := UploadFile(ctx, server, item, "/fallback.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UploadFile(ctx, server, item, "/fallback.txt"); err == nil {
+		t.Fatal("standard rename overwrote existing file")
+	}
+	again, err := server.List(ctx, "/")
+	if err != nil || !again.Writable || len(again.Items) != 2 || again.ShellID != dir.ShellID {
+		t.Fatalf("unexpected listing after transfer: %+v %v", again, err)
+	}
+	if _, err := io.WriteString(shell, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	read("ok")
+	_ = shell.Close()
+	dst := t.TempDir()
+	if _, err := server.Download(ctx, "/"+name, dst); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(data) != "上下传" {
+		t.Fatalf("download: %q %v", data, err)
 	}
 }

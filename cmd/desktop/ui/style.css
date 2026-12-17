@@ -1510,22 +1510,76 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 #servers [data-server-remove] { min-width: auto; color: var(--secondary); }
 #servers [data-server-remove]:not(:disabled):hover { color: var(--error); }
 #servers [data-server-remove]:disabled { display: none; }
-#servers [data-server-local-drop] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: .35rem;
-  padding: .45rem .625rem;
-  border-radius: .45rem;
-  background: var(--hover);
-  color: var(--secondary);
-  font-size: .75rem;
+#servers[data-files="true"]:not([data-docked="true"]) {
+  width: calc(100vw - 2rem);
+  height: calc(100vh - var(--dialog-top-gap, 1rem) - 1rem);
+  resize: both;
+  min-width: min(34rem, 95vw);
+  min-height: min(29rem, 85vh);
 }
-#servers [data-server-local-drop] p { display: flex; gap: .55rem; min-width: 0; margin: 0; white-space: nowrap; }
-#servers .server-local-target { overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
-#servers [data-server-drag-local] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
+#servers[data-files="true"] > form { height: 100%; max-height: none; --server-padding: .9rem; }
+#servers[data-files="true"] :is(.server-profile, .server-system-share),
+#servers:not([data-files="true"]) [data-server-shell] { display: none; }
+#servers[data-files="true"] .server-body { padding: 0; }
+#servers[data-files="true"] .server-header { padding-block: .5rem; }
+#servers[data-files="true"] .server-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#servers[data-files="true"] .server-footer { display: flex; align-items: center; gap: .5rem; padding-block: .35rem; }
+#servers[data-files="true"] .server-footer .dialog-actions { margin-left: auto; }
+#servers[data-files="true"] .server-footer .operation-feedback { margin: 0; padding-block: .3rem; }
+#servers .server-directory {
+  height: 100%;
+  margin: 0;
+  border: none;
+  padding: 0;
+  gap: 0;
+  grid-template-rows: minmax(10rem, 1fr) auto auto;
+  background: var(--panel);
+}
+#servers .server-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-height: 0; }
+#servers .server-files { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; min-width: 0; }
+#servers .server-files + .server-files { border-inline-start: 1px solid var(--strong-line); }
+#servers .server-directory-heading { padding: .5rem .75rem .35rem; }
+#servers .server-directory-heading h3, #servers [data-server-shell] { display: flex; align-items: center; gap: .4rem; }
+#servers .server-directory-heading small { font-size: .75rem; color: var(--secondary); font-weight: 500; }
+#servers .server-directory-heading button:enabled, #servers [data-server-shell][aria-expanded="true"] {
+  color: var(--accent); background: var(--accent-tint); border-color: transparent;
+}
+#servers .server-directory-navigation {
+  align-items: center; flex-wrap: nowrap; gap: .35rem; padding: 0 .75rem .5rem;
+  border-bottom: 1px solid var(--line);
+}
+#servers .server-directory-navigation input { flex: 1; min-width: 0; font-size: .8125rem; height: 1.875rem; }
+#servers .server-directory-navigation button { flex: none; padding-inline: .45rem; }
+#servers .server-directory-navigation button:first-child { font-size: 1rem; }
+#servers .server-files .library-list {
+  align-content: start; min-height: 0; max-height: none; grid-template-columns: minmax(0,1fr);
+  margin: 0; gap: 0; padding: .2rem .5rem; overscroll-behavior: contain;
+}
+#servers .server-files .library-list:empty { display: grid; place-content: center; }
+#servers .server-files .library-list:empty::before { content: "没有可显示的项目"; text-align: center; color: var(--secondary); font-size: .8rem; }
+#servers .server-files .library-item { display: flex; align-items: center; gap: .6rem; min-height: 2.15rem; }
+#servers .server-files .library-item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#servers .server-files .library-item small { color: var(--secondary); font-size: .75rem; }
+#servers .server-files .library-item .chrome-icon { color: var(--accent); fill: var(--accent-tint); }
+.server-file-icon { width: .7rem; height: .85rem; margin-inline: .12rem; border: 1px solid var(--secondary); border-radius: .12rem; }
+#servers .library-item[aria-pressed="true"] { background: var(--selection); }
+#servers .server-actions { display: flex; align-items: start; gap: .5rem; padding: .4rem .75rem; border-top: 1px solid var(--line); }
+#servers .server-more { flex: 1; min-width: 0; max-height: 31vh; overflow: auto; }
+#servers .server-more > :not(summary) { margin-top: .5rem; }
+#servers .server-more:has([name="moveFiles"]:checked) > summary::after { content: "移动模式"; color: var(--accent); }
+#servers .server-shell {
+  position: relative; min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  height: clamp(8rem, var(--shell-height, 32vh), 58vh); border-top: 1px solid var(--strong-line);
+}
+#servers .server-shell [data-shell-name] { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#servers .terminal-tools button { padding: .2rem; min-height: 1.5rem; display: flex; }
+#servers .terminal-views { min-width: 0; }
+@container (max-width: 42rem) {
+  #servers .server-panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(10rem, 1fr)); }
+  #servers .server-directory { grid-template-rows: minmax(21rem, 1fr) auto auto; }
+  #servers .server-files + .server-files { border-inline-start: none; border-top: 1px solid var(--strong-line); }
+  #servers .server-header { flex-wrap: wrap; gap: .35rem; }
+}
 #servers[data-docked="true"] {
   position: fixed;
   inset: 0 0 0 auto;
@@ -1588,8 +1642,6 @@ body > .workspace { grid-row: 3; }
 .entry[style*="--rule-text"]:not([aria-pressed="true"]), .color-selected .entry[style*="--rule-text"] { color: var(--rule-text); }
 .entry[style*="--rule-background"]:not([aria-pressed="true"], :hover), .color-selected .entry[style*="--rule-background"] { background-color: var(--rule-background); }
 
-.server-local-target { overflow-wrap: anywhere; }
-.server-items button[aria-pressed="true"] { background: var(--selection); }
 
 #shelf-drag-target { position: fixed; z-index: 15; bottom: 1.5rem; right: 1.5rem; padding: 1rem 1.25rem; border: 1px solid var(--strong-line); border-radius: .75rem; background: var(--dialog-material); box-shadow: var(--dialog-shadow); color: var(--ink); }
 

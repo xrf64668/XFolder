@@ -41,7 +41,7 @@
   --ease: cubic-bezier(.22, .68, .24, 1);
 }
 
-:root[data-theme="dark"] {
+:root[data-theme="dark"], .night-sample {
   color-scheme: dark;
   --canvas: #17181B;
   --panel: #202125;
@@ -102,7 +102,7 @@
   --accent-tint: var(--selection);
   --active-border: #B8A1E2;
 }
-:root[data-theme="dark"][data-accent="teal"] {
+:root[data-theme="dark"][data-accent="teal"], :root[data-accent="teal"] .night-sample {
   --accent: var(--teal);
   --action: #83C6B6;
   --action-hover: #A1DACC;
@@ -111,7 +111,7 @@
   --selection: #294943;
   --active-border: #609E90;
 }
-:root[data-theme="dark"][data-accent="violet"] {
+:root[data-theme="dark"][data-accent="violet"], :root[data-accent="violet"] .night-sample {
   --accent: var(--violet);
   --action: #B5A2E6;
   --action-hover: #CDBDF5;
@@ -119,6 +119,87 @@
   --accent-tint: #353044;
   --selection: #463B5F;
   --active-border: #9481C0;
+}
+/* Use the actual surface colors in the settings thumbnails, even in light mode. */
+:is(:root[data-theme="dark"], .night-sample)[data-night="ocean"] {
+  --canvas: #08121F;
+  --material: #0D1A2C;
+  --panel: #122339;
+  --dialog-material: #192F49;
+  --control: #0B1727;
+  --ink: #E1ECFB;
+  --secondary: #ADBED7;
+  --disabled: #70859F;
+  --folder: #82B8ED;
+  --file: #8DA7C4;
+  --code: #74C9CC;
+  --media: #B4ACF0;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="pine"] {
+  --canvas: #0A1715;
+  --material: #10211E;
+  --panel: #182D29;
+  --dialog-material: #203C36;
+  --control: #0E201C;
+  --ink: #E3F0E8;
+  --secondary: #B4CAC0;
+  --disabled: #708D82;
+  --folder: #85CFAD;
+  --file: #94AFA4;
+  --code: #96C9D6;
+  --archive: #D5C184;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="mocha"] {
+  --canvas: #1B1411;
+  --material: #241C18;
+  --panel: #302621;
+  --dialog-material: #40332B;
+  --control: #211A16;
+  --ink: #F2E7D8;
+  --secondary: #CEBDAE;
+  --disabled: #948173;
+  --folder: #DBB182;
+  --file: #B9A292;
+  --document: #DE9682;
+  --archive: #DBBF76;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="plum"] {
+  --canvas: #1B1321;
+  --material: #241B2D;
+  --panel: #30253B;
+  --dialog-material: #40314D;
+  --control: #1F1726;
+  --ink: #F2E8F6;
+  --secondary: #CABCD6;
+  --disabled: #8E789F;
+  --folder: #C8A3E8;
+  --file: #AF99BC;
+  --media: #E69EBF;
+  --document: #DAA084;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="onyx"] {
+  --canvas: #000000;
+  --material: #060606;
+  --panel: #0E0E0F;
+  --dialog-material: #1A1A1B;
+  --control: #050505;
+  --ink: #E9E9E9;
+  --secondary: #ACACAF;
+  --disabled: #727276;
+  --folder: #B9BFC9;
+  --file: #98989D;
+  --code: #8DB3AB;
+  --document: #BEA699;
+  --media: #B0A6C1;
+  --archive: #C4B186;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night]:not([data-night=""]) {
+  --glass: color-mix(in srgb, var(--material) 92%, transparent);
+  --hover: color-mix(in srgb, var(--ink) 6%, var(--panel));
+  --press: color-mix(in srgb, var(--ink) 11%, var(--panel));
+  --accent-tint: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  --selection: color-mix(in srgb, var(--accent) 19%, var(--panel));
+  --active-border: color-mix(in srgb, var(--accent) 64%, var(--panel));
 }
 :root { --list-row: 2.125rem; }
 :root[data-density="compact"] { --list-row: 1.625rem; }
@@ -1238,6 +1319,57 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 .dialog-body :is([data-settings="appearance"], .command-keys) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dialog-body [data-settings="appearance"] > fieldset,
 .dialog-body .command-keys > :is(:first-child, .browse-checks) { grid-column: 1 / -1; }
+#browse-settings .night-palettes {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  padding: 0;
+  border: 0;
+  gap: .55rem;
+}
+.night-palettes legend { margin-bottom: .4rem; padding: 0; }
+.night-palettes legend span { color: var(--secondary); font-weight: 500; }
+#browse-settings .night-palettes label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .35rem .45rem;
+  padding: .25rem .25rem .4rem;
+  border: 1px solid var(--strong-line);
+  border-radius: .5rem;
+  cursor: pointer;
+}
+.night-palettes input[type="radio"] { margin-left: .3rem; }
+#browse-settings .night-palettes label:hover { border-color: var(--secondary); }
+#browse-settings .night-palettes label:has(:checked) { border-color: var(--accent); background: var(--accent-tint); }
+.night-palettes label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.night-sample {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: 26% 1fr;
+  height: 3.25rem;
+  border-radius: .3rem;
+  background: linear-gradient(90deg, var(--material) 26%, var(--panel) 26%);
+  overflow: hidden;
+}
+.night-sample::after {
+  content: "";
+  background:
+    linear-gradient(var(--folder) 0 0) 8% 22% / 6% .28rem,
+    linear-gradient(var(--ink) 0 0) 36% 23% / 44% .14rem,
+    linear-gradient(var(--file) 0 0) 8% 50% / 6% .28rem,
+    linear-gradient(var(--ink) 0 0) 30% 50% / 34% .14rem,
+    linear-gradient(var(--selection) 0 0) center / 100% 28%,
+    linear-gradient(var(--file) 0 0) 8% 78% / 6% .28rem,
+    linear-gradient(var(--secondary) 0 0) 44% 77% / 55% .14rem;
+  background-repeat: no-repeat;
+}
+.night-sample::before {
+  content: "";
+  background:
+    linear-gradient(var(--accent) 0 0) center 23% / 62% .14rem no-repeat,
+    linear-gradient(var(--secondary) 0 0) center 50% / 62% .14rem no-repeat,
+    linear-gradient(var(--secondary) 0 0) center 77% / 62% .14rem no-repeat;
+  border-right: 1px solid var(--line);
+}
 .dialog-body .workspace-save { margin: 0; }
 .dialog-body .bookmark-add { margin: 0; }
 .dialog-body .library-list button:not(.library-item) { min-height: 1.625rem; }

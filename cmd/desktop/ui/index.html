@@ -489,8 +489,17 @@
       </header>
       <div class="dialog-body">
         <section data-settings="appearance">
-          <label>配色<select name="theme"><option value="">跟随系统</option><option value="light">Alabaster</option><option value="dark">Obsidian</option></select></label>
+          <label>配色<select name="theme"><option value="">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
           <label>字体大小<select name="fontScale"><option value="80">80%</option><option value="90">90%</option><option value="100" selected>100%（默认）</option><option value="110">110%</option><option value="120">120%</option><option value="130">130%</option><option value="140">140%</option></select></label>
+          <fieldset class="night-palettes">
+            <legend>夜间主题<span hidden> · 系统切换到深色时使用</span></legend>
+            <label><input type="radio" name="nightPalette" value="" checked><span class="night-sample" data-night="" aria-hidden="true"></span>石墨灰</label>
+            <label><input type="radio" name="nightPalette" value="ocean"><span class="night-sample" data-night="ocean" aria-hidden="true"></span>深海蓝</label>
+            <label><input type="radio" name="nightPalette" value="pine"><span class="night-sample" data-night="pine" aria-hidden="true"></span>松林绿</label>
+            <label><input type="radio" name="nightPalette" value="mocha"><span class="night-sample" data-night="mocha" aria-hidden="true"></span>暖咖棕</label>
+            <label><input type="radio" name="nightPalette" value="plum"><span class="night-sample" data-night="plum" aria-hidden="true"></span>暮紫</label>
+            <label><input type="radio" name="nightPalette" value="onyx"><span class="night-sample" data-night="onyx" aria-hidden="true"></span>墨黑</label>
+          </fieldset>
           <label>预览位置<select name="preview"><option value="off">关闭</option><option value="shared">窗口底部共享</option><option value="shared-right">窗口右侧共享</option><option value="pane">各窗格底部</option></select></label>
           <label>侧栏位置<select name="sidebarSide"><option value="left">左侧</option><option value="right">右侧</option><option value="both">两侧</option></select></label>
           <label>图标尺寸<select name="iconSize"><option value="small">小</option><option value="medium">中</option><option value="large">大</option></select></label>

@@ -1618,9 +1618,18 @@ const browseStatus = browseForm.querySelector("[role='status']");
 const browseCategories = [...browseForm.querySelectorAll("[data-category]")];
 const fontScaleControl = browseForm.elements.fontScale;
 const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+const nightPalettes = browseForm.querySelector(".night-palettes");
 function applyTheme() {
-  document.documentElement.dataset.theme = browsePreferences.theme || (systemTheme.matches ? "dark" : "light");
+  const preview = browseSettings.open;
+  const mode = preview ? browseForm.elements.theme.value : browsePreferences.theme;
+  const root = document.documentElement;
+  root.dataset.theme = mode || (systemTheme.matches ? "dark" : "light");
+  root.dataset.night = (preview ? browseForm.elements.nightPalette.value : browsePreferences.nightPalette) || "";
+  nightPalettes.hidden = mode === "light";
+  nightPalettes.querySelector("legend span").hidden = root.dataset.theme === "dark";
 }
+browseForm.elements.theme.addEventListener("change", applyTheme);
+nightPalettes.addEventListener("change", applyTheme);
 
 function saveBrowseOverrides(prefs, index = activePane) {
   browseOverridesPending = browseOverridesPending.catch(() => {}).then(async () => {
@@ -1889,7 +1898,8 @@ document.querySelector("#browse-settings-open").addEventListener("click", () => 
   browseForm.elements.startupWorkspace.replaceChildren(new Option("上次会话", "last"), new Option("新建会话", "new"),
     ...savedWorkspaceNames.map(name => new Option(name, `named:${name}`)));
   for (const control of browseForm.querySelectorAll("[name]")) {
-    if (control.type === "checkbox") control.checked = Boolean(browsePreferences[control.name]) !== control.hasAttribute("data-invert");
+    if (control.type === "radio") control.checked = control.value === (browsePreferences[control.name] ?? "");
+    else if (control.type === "checkbox") control.checked = Boolean(browsePreferences[control.name]) !== control.hasAttribute("data-invert");
     else {
       control.value = browsePreferences[control.name] ?? "";
       if (control.name === "startupWorkspace" && !control.value) control.value = "last";
@@ -1900,6 +1910,7 @@ document.querySelector("#browse-settings-open").addEventListener("click", () => 
   browseStatus.hidden = true;
   selectBrowseCategory("appearance");
   browseSettings.showModal();
+  applyTheme();
   refreshMacPermissions();
 });
 
@@ -1938,12 +1949,15 @@ browseForm.querySelector(".operation-cancel").addEventListener("click", () => { 
 browseSettings.addEventListener("cancel", event => { if (browseSave.disabled) event.preventDefault(); });
 fontScaleControl.addEventListener("change", () => applyAppFontScale(fontScaleControl.value));
 browseSettings.addEventListener("close", () => {
-  if (!browseSettings.open) applyAppFontScale(browsePreferences.fontScale);
+  if (browseSettings.open) return;
+  applyTheme();
+  applyAppFontScale(browsePreferences.fontScale);
 });
 browseForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (browseSave.disabled) return;
-  const next = Object.fromEntries([...browseForm.querySelectorAll("[name]")].map(control => [
+  const controls = [...browseForm.querySelectorAll("[name]")].filter(control => control.type !== "radio" || control.checked);
+  const next = Object.fromEntries(controls.map(control => [
     control.name, control.type === "checkbox" ? control.checked !== control.hasAttribute("data-invert") : control.value,
   ]));
   if (next.fontScale === fontScaleControl.dataset.initialValue) delete next.fontScale;
@@ -2684,7 +2698,7 @@ window.addEventListener("focus", async () => {
     }
     const view = await api.Library("list", activePane, "");
     if (layoutBusy || paneNavigationBusy() || document.querySelector("dialog[open]")) return;
-    const settingsChanged = ["hiddenScope", "forgetHidden", "hideDSStore"].some(key => view.browse[key] !== browsePreferences[key]);
+    const settingsChanged = ["hiddenScope", "forgetHidden", "hideDSStore", "theme", "nightPalette"].some(key => view.browse[key] !== browsePreferences[key]);
     const visibilityChanged = view.panes.some((pane, index) => {
       const current = panes[index]?.getState().snapshot;
       return current && pane.showHidden !== current.showHidden;

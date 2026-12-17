@@ -92,7 +92,7 @@ function bindTerminalPanel(currentPane, report) {
     const options = terminalAppearance();
     for (const session of sessions) session.term.options = options;
     fit();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "style"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-night", "data-accent", "style"] });
 
   function updateAvailability() {
     statusButton.disabled = !sessions.length && toggleButton.disabled;
@@ -240,7 +240,7 @@ function bindServerShell(dialog, report) {
   new MutationObserver(() => {
     if (current) current.term.options = terminalAppearance();
     fit();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "style"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-night", "data-accent", "style"] });
   function display(visible) {
     panel.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(visible));

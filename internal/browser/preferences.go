@@ -23,6 +23,7 @@ type BrowsePreferences struct {
 	WindowsKeys           bool   `json:"windowsKeys"`
 	Preview               string `json:"preview"`
 	Theme                 string `json:"theme,omitempty"`
+	NightPalette          string `json:"nightPalette,omitempty"`
 	FontScale             string `json:"fontScale,omitempty"`
 	HideStatus            bool   `json:"hideStatus"`
 	FolderSizes           bool   `json:"folderSizes"`
@@ -111,6 +112,11 @@ func (w *Workspace) SaveBrowsePreferences(prefs BrowsePreferences) error {
 	case "", "light", "dark":
 	default:
 		return fmt.Errorf("invalid theme")
+	}
+	switch prefs.NightPalette {
+	case "", "ocean", "pine", "mocha", "plum", "onyx":
+	default:
+		return fmt.Errorf("invalid night palette")
 	}
 	if prefs.FontScale != "" && !validFontScale(prefs.FontScale) {
 		return fmt.Errorf("invalid font scale")

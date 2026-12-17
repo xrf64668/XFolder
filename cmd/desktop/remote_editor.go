@@ -40,7 +40,12 @@ func (b *Browser) OpenExternalServerEditor(directory, name, application string) 
 		return "", err
 	}
 	b.mu.Lock()
-	previous := b.remoteExternal
+	conn := b.remote
+	if conn == nil || conn.session != session {
+		b.mu.Unlock()
+		return "", errors.New("服务器已断开")
+	}
+	previous := conn.external
 	b.mu.Unlock()
 	if previous != nil {
 		return "", errors.New("finish or close the current external draft before opening a new one")
@@ -95,7 +100,7 @@ func (b *Browser) OpenExternalServerEditor(directory, name, application string) 
 		return "", err
 	}
 	b.mu.Lock()
-	b.remoteExternal = &externalServerEdit{session, version, folder, source, filename}
+	conn.external = &externalServerEdit{session, version, folder, source, filename}
 	b.mu.Unlock()
 	keep = true
 	return filename, nil
@@ -108,7 +113,12 @@ func (b *Browser) PublishExternalServerEdit() (string, error) {
 	}
 	defer done()
 	b.mu.Lock()
-	edit, session := b.remoteExternal, b.remote
+	conn := b.remote
+	if conn == nil {
+		b.mu.Unlock()
+		return "", errors.New("服务器已断开")
+	}
+	edit, session := conn.external, conn.session
 	b.mu.Unlock()
 	if edit == nil || edit.session != session {
 		return "", errors.New("the editing session is unavailable; you can keep the draft locally")
@@ -158,8 +168,8 @@ func (b *Browser) PublishExternalServerEdit() (string, error) {
 		}
 	}
 	b.mu.Lock()
-	if b.remoteExternal == edit {
-		b.remoteExternal = nil
+	if conn.external == edit {
+		conn.external = nil
 	}
 	b.mu.Unlock()
 	return location, os.RemoveAll(edit.folder)
@@ -168,10 +178,10 @@ func (b *Browser) PublishExternalServerEdit() (string, error) {
 func (b *Browser) KeepExternalServerDraft() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.remoteExternal == nil {
+	if b.remote == nil || b.remote.external == nil {
 		return ""
 	}
-	draft := b.remoteExternal.draft
-	b.remoteExternal = nil
+	draft := b.remote.external.draft
+	b.remote.external = nil
 	return draft
 }

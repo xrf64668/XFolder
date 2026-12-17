@@ -659,11 +659,13 @@
         <span class="server-header-icon" data-icon="server" aria-hidden="true"></span>
         <h2 id="servers-title" tabindex="-1" autofocus>服务器连接</h2>
         <button type="button" data-server-shell hidden data-icon="terminal" aria-expanded="false" aria-controls="server-shell">Shell</button>
+        <button type="button" data-server-switch hidden>切换服务器</button>
         <button type="button" data-server-settings hidden>连接配置</button>
         <button type="button" data-server-dock title="停靠在本地窗格旁">停靠</button>
         <button type="button" class="server-dismiss" data-icon="close" aria-label="关闭" title="关闭"></button>
       </header>
       <div class="server-body">
+        <ul class="server-connections" aria-label="已连接的服务器" hidden></ul>
         <details class="server-profile" open>
           <summary>连接配置</summary>
           <div class="server-fields">
@@ -822,6 +824,7 @@
           <button type="button" data-server-remove>移除</button>
           <div class="server-footer-buttons">
             <button type="button" data-server-close class="operation-cancel">关闭</button>
+            <button type="button" data-server-new hidden>新建连接</button>
             <button type="button" data-server-save>保存配置</button>
             <button type="submit" class="operation-confirm">连接</button>
           </div>

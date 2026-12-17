@@ -250,7 +250,9 @@ function bindServerShell(dialog, report) {
   const view = panel.querySelector(".terminal-views");
   const api = window.go.main.Browser;
   const fail = error => report(String(error?.message ?? error), true);
+  const sessions = new Map();
   let current;
+  let activeId;
   let connection;
 
   function fit() {
@@ -258,10 +260,11 @@ function bindServerShell(dialog, report) {
   }
   new ResizeObserver(fit).observe(view);
   new MutationObserver(() => {
-    if (current) current.term.options = terminalAppearance();
+    for (const session of sessions.values()) session.term.options = terminalAppearance();
     fit();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-night", "data-accent", "style"] });
   function display(visible) {
+    if (current) current.visible = visible;
     panel.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(visible));
     if (visible) {
@@ -270,13 +273,16 @@ function bindServerShell(dialog, report) {
     }
   }
   function close(session) {
-    if (!session || session !== current) return;
-    current = null;
+    if (!session || session.closed) return;
+    sessions.delete(session.owner);
     session.closed = true;
     if (session.id) api.CloseTerminal(session.id).catch(fail);
     session.term.dispose();
-    view.replaceChildren();
-    display(false);
+    session.container.remove();
+    if (session === current) {
+      current = null;
+      display(false);
+    }
   }
   toggle.addEventListener("click", async () => {
     if (!connection) return;
@@ -286,21 +292,24 @@ function bindServerShell(dialog, report) {
       ...terminalAppearance(), fontFamily: 'Menlo, Consolas, "Liberation Mono", monospace',
       cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5,
     });
-    const session = { term, fit: new FitAddon.FitAddon() };
+    const session = { term, fit: new FitAddon.FitAddon(), owner: activeId, container: document.createElement("div") };
+    sessions.set(activeId, session);
+    const reportError = error => { if (session === current) fail(error); };
     current = session;
     try {
       term.loadAddon(session.fit);
       panel.hidden = false;
-      term.open(view);
+      view.append(session.container);
+      term.open(session.container);
       display(true);
       const started = api.StartServerShell(connection, term.cols, term.rows);
-      bindTerminalInput(session, started, () => !panel.hidden && dialog.open, fail);
+      bindTerminalInput(session, started, () => session === current && dialog.dataset.files === "true" && !panel.hidden && dialog.open, reportError);
       const info = await started;
       if (session.closed) return await api.CloseTerminal(info.id);
       session.id = info.id;
-      receiveTerminal(session, fail, close);
+      receiveTerminal(session, reportError, close);
     } catch (error) {
-      if (!session.closed) fail(error);
+      if (!session.closed) reportError(error);
       close(session);
     }
   });
@@ -313,10 +322,23 @@ function bindServerShell(dialog, report) {
     if (divider.hasPointerCapture(e.pointerId)) panel.style.setProperty("--shell-height", (panel.getBoundingClientRect().bottom - e.clientY) + "px");
   };
   divider.ondblclick = () => panel.style.removeProperty("--shell-height");
-  return (id, name) => {
-    if (connection !== id) close(current);
-    connection = id;
-    toggle.hidden = !id;
-    panel.querySelector("[data-shell-name]").textContent = name;
+  return {
+    activate(id, shellId, name) {
+      if (current) current.container.hidden = true;
+      activeId = id;
+      connection = shellId;
+      current = sessions.get(id);
+      if (current) current.container.hidden = false;
+      toggle.hidden = !shellId;
+      panel.querySelector("[data-shell-name]").textContent = name;
+      display(Boolean(current?.visible));
+    },
+    disconnect(id) {
+      close(sessions.get(id));
+      if (activeId === id) {
+        activeId = connection = null;
+        toggle.hidden = true;
+      }
+    },
   };
 }

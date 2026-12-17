@@ -42,10 +42,10 @@ type Browser struct {
 	cancel           context.CancelFunc
 	restartUpdate    func() error
 	syncPlan         *folderSyncJob
-	remote           remote.FileSession
+	remote           *serverConnection
+	connections      []*serverConnection
 	remoteText       *remote.TextEdit
 	remoteTextToken  string
-	remoteExternal   *externalServerEdit
 	remoteGeneration uint64
 	remoteStartup    context.CancelFunc
 	searches         [browser.MaxPanes]*searchJob
@@ -489,7 +489,7 @@ func run(args []string) error {
 		},
 		OnShutdown: func(context.Context) {
 			app.terminals.shutdown()
-			app.DisconnectServer()
+			app.closeServers()
 			activeDesktop.Store(nil)
 		},
 	})

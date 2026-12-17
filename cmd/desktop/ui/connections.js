@@ -41,6 +41,9 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   const localItems = localDrop.querySelector(".local-items");
   const localPath = form.elements.localPath;
   const settings = dialog.querySelector("[data-server-settings]");
+  const connections = dialog.querySelector(".server-connections");
+  const switchServer = dialog.querySelector("[data-server-switch]");
+  const newServer = dialog.querySelector("[data-server-new]");
   const shell = bindServerShell(dialog, report);
   let local;
   const remoteDrop = dialog.querySelector("[data-server-remote-drop]");
@@ -58,6 +61,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   let selection;
   let running = false;
   let connectedName = "";
+  let connectionId = "";
+  let hasConnections = false;
   let connectionChange = 0;
   let startupError = "";
   let draft;
@@ -84,23 +89,116 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     status.hidden = !message;
     status.classList.toggle("error", error);
   }
-  function showFiles(files) {
+  function showPage(page) {
+    const files = page === "files";
+    const choosing = page === "connections";
     dialog.dataset.files = String(files);
     if (!files) {
       dialog.style.removeProperty("width");
       dialog.style.removeProperty("height");
     }
+    connections.hidden = newServer.hidden = !choosing;
+    switchServer.hidden = choosing || !hasConnections;
     directory.hidden = !files;
-    settings.hidden = !browser;
+    settings.hidden = choosing || !browser;
     settings.textContent = files ? "连接配置" : "返回文件";
-    dialog.querySelector("#servers-title").textContent = files ? connectedName : "服务器连接";
-    editor.open = !files;
+    dialog.querySelector("#servers-title").textContent = choosing ? "已连接的服务器" : files ? connectedName : "服务器连接";
+    editor.open = page === "settings";
+    editor.hidden = dialog.querySelector(".server-system-share").hidden = choosing;
     if (files) renderLocal();
     else dialog.querySelector(".server-body").scrollTop = 0;
   }
   settings.addEventListener("click", () => {
-    if (!running && browser && canLeaveDraft()) showFiles(directory.hidden);
+    if (!running && browser && canLeaveDraft()) showPage(directory.hidden ? "files" : "settings");
   });
+  function activate(result, show = true) {
+    connectionId = result.id;
+    hasConnections = true;
+    externalActions.hidden = !result.hasDraft;
+    if (show) form.elements.secret.value = "";
+    copySecret.value = copyDirectory.value = form.elements.moveDirectory.value = "";
+    form.elements.moveFiles.checked = false;
+    copyProfile.value = "";
+    copySection.open = false;
+    localPayload = remotePayload = null;
+    shell.activate(result.id, result.directory.shellId, result.name);
+    setActive(result.directory, result.name, show);
+  }
+  async function disconnect(id) {
+    if (!canLeaveDraft()) return;
+    connectionChange++;
+    const draftPath = await api().DisconnectServer(id);
+    shell.disconnect(id);
+    if (id === connectionId) {
+      connectionId = "";
+      setActive(null, "", false);
+    }
+    await showConnections();
+    if (draftPath) report("本地草稿保留在 " + draftPath);
+  }
+  function connectionRow(server) {
+    const row = document.createElement("li");
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "library-item";
+    open.setAttribute("aria-current", String(server.active));
+    addDesktopIcon(open, "server");
+    const label = document.createElement("span");
+    const endpoint = document.createElement("small");
+    const pathLabel = document.createElement("small");
+    const host = server.host.includes(":") && !server.host.startsWith("[") ? "[" + server.host + "]" : server.host;
+    const account = server.protocol === "rclone" ? server.host :
+      (server.user ? server.user + "@" : "") + host + (server.port ? ":" + server.port : "");
+    label.textContent = server.name;
+    endpoint.textContent = (server.protocol || "sftp").toUpperCase() + " · " + account;
+    pathLabel.textContent = server.path;
+    open.title = [server.name, endpoint.textContent, server.path].join("\n");
+    open.append(label, endpoint, pathLabel);
+    if (server.active) {
+      const current = document.createElement("strong");
+      current.textContent = "当前";
+      open.append(current);
+    }
+    open.onclick = () => call(async () => {
+      if (!canLeaveDraft()) return;
+      connectionChange++;
+      report("正在打开 " + server.name + "…");
+      const result = await api().SelectServer(server.id);
+      fillName(result.name);
+      activate(result);
+      report("");
+    });
+    const end = document.createElement("button");
+    end.type = "button";
+    end.textContent = "断开";
+    end.setAttribute("aria-label", "断开 " + server.name + " " + account);
+    end.onclick = () => call(() => disconnect(server.id));
+    row.append(open, end);
+    return row;
+  }
+  async function showConnections() {
+    const servers = await api().ConnectedServers().catch(error => {
+      if (!dialog.open) {
+        showPage("settings");
+        dialog.showModal();
+      }
+      throw error;
+    });
+    hasConnections = servers.length > 0;
+    form.elements.secret.value = copySecret.value = "";
+    connections.replaceChildren(...servers.map(connectionRow));
+    showPage(hasConnections ? "connections" : "settings");
+  }
+  switchServer.onclick = () => {
+    if (canLeaveDraft()) call(showConnections);
+  };
+  newServer.onclick = () => {
+    if (running) return;
+    report("");
+    fillName("");
+    showPage("settings");
+    profiles.focus();
+  };
 
   function fileRow(entry) {
     const row = document.createElement("li");
@@ -126,7 +224,6 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   function setActive(view, name = connectedName, updateEditor = true) {
     browser = view;
     connectedName = view ? name : "";
-    shell(view?.shellId, connectedName);
     dialog.querySelector("[data-remote-count]").textContent = (view?.items?.length ?? 0) + " 项";
     path.value = view?.path ?? "";
     selection = null;
@@ -179,9 +276,10 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       return row;
     }));
     items.scrollTop = 0;
-    if (updateEditor) showFiles(Boolean(view));
+    if (updateEditor) showPage(view ? "files" : "settings");
     else {
-      settings.hidden = !view;
+      settings.hidden = !view || !connections.hidden;
+      switchServer.hidden = !hasConnections || !connections.hidden;
       if (view && !directory.hidden) renderLocal();
     }
   }
@@ -565,7 +663,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
-    if (!directory.hidden || !canLeaveDraft()) return;
+    if (!editor.open || !canLeaveDraft()) return;
     const profile = readProfile();
     call(async () => {
       if (profile.protocol === "sftp" && profile.auth === "password" &&
@@ -584,7 +682,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
         const view = await api().ConnectServer(profile, secret);
         retryPassword = false;
         form.elements.secret.value = "";
-        setActive(view, profile.name);
+        activate(view);
         report("已连接");
       } finally {
         editor.inert = false;
@@ -625,12 +723,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     const previous = browser.path.slice(0, browser.path.lastIndexOf("/")) || "/";
     setActive(await api().ListServer(previous));
   }));
-  dialog.querySelector("[data-server-disconnect]").addEventListener("click", () => call(async () => {
-    if (!canLeaveDraft()) return;
-    connectionChange++;
-    await api().DisconnectServer();
-    setActive(null);
-  }));
+  dialog.querySelector("[data-server-disconnect]").onclick = () => call(() => disconnect(connectionId));
   async function uploadSelection(target) {
     if (!target || !canLeaveDraft() || !browser?.writable || target.rows.length !== 1 || !target.snapshot) return;
     const move = form.elements.moveFiles.checked;
@@ -730,21 +823,22 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   }
   copy.addEventListener("click", () => call(() => transferToServer(selection)));
   function open(requested) {
-    if (document.querySelector("dialog[open]")) return;
+    if (running || docking || document.querySelector("dialog[open]:not(#servers)") || !canLeaveDraft()) return;
+    const shortcut = typeof requested === "string";
     local = null;
     form.elements.moveFiles.checked = false;
-    setActive(browser);
-    if (typeof requested === "string") showFiles(false);
-    dialog.showModal();
     call(async () => {
+      if (shortcut) showPage("settings");
+      else await showConnections();
+      if (!dialog.open) dialog.showModal();
       saved = await api().ServerProfiles("list", "", {});
-      const name = typeof requested === "string" ? requested : profiles.value || connectedName;
+      const name = shortcut ? requested : profiles.value || connectedName;
       fillName(name);
       const profile = saved.find(item => item.name === name);
-      if (typeof requested === "string" && profile?.onDemand) {
+      if (shortcut && profile?.onDemand) {
         connectionChange++;
         startupError = "";
-        setActive(await api().ConnectSavedServer(profile), name);
+        activate(await api().ConnectSavedServer(profile));
         report("已连接");
       } else if (startupError) {
         report(startupError, true);
@@ -755,7 +849,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     const before = connectionChange;
     try {
       const result = await api().ConnectStartupServer();
-      if (result.name && connectionChange === before) setActive(result.directory, result.name, !dialog.open);
+      if (result.id && connectionChange === before) activate(result, !dialog.open);
     } catch (error) {
       if (connectionChange !== before) return;
       startupError = `启动连接失败：${String(error?.message ?? error)}`;

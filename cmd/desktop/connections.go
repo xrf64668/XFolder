@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,33 +49,43 @@ func (b *Browser) SFTPHostFingerprint(host string, port int) (string, error) {
 	return remote.SFTPHostFingerprint(ctx, host, port)
 }
 
-func (b *Browser) ConnectServer(profile remote.Profile, secret string) (remote.Directory, error) {
+func (b *Browser) ConnectServer(profile remote.Profile, secret string) (serverView, error) {
 	key, err := remote.NormalizePublicKey(profile.PublicKey)
 	if err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	profile.PublicKey = key
 	ctx, finish, err := b.beginOperation()
 	if err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	defer finish()
 	generation := b.supersedeServerStartup()
 	return b.connectServer(ctx, profile, secret, generation)
 }
 
-type startupServerView struct {
+type serverConnection struct {
+	id       string
+	profile  remote.Profile
+	session  remote.FileSession
+	path     string
+	external *externalServerEdit
+}
+
+type serverView struct {
+	ID        string           `json:"id"`
+	HasDraft  bool             `json:"hasDraft"`
 	Name      string           `json:"name"`
 	Directory remote.Directory `json:"directory"`
 }
 
-func (b *Browser) ConnectStartupServer() (startupServerView, error) {
+func (b *Browser) ConnectStartupServer() (serverView, error) {
 	if b.secondary {
-		return startupServerView{}, nil
+		return serverView{}, nil
 	}
 	profiles, err := b.workspace.ServerProfiles("list", "", remote.Profile{})
 	if err != nil {
-		return startupServerView{}, err
+		return serverView{}, err
 	}
 	for _, profile := range profiles {
 		if !profile.AutoStartup || !profile.CanConnectUnattended() {
@@ -85,13 +96,13 @@ func (b *Browser) ConnectStartupServer() (startupServerView, error) {
 		b.mu.Lock()
 		if b.remoteGeneration != 0 {
 			b.mu.Unlock()
-			return startupServerView{}, nil
+			return serverView{}, nil
 		}
 		b.remoteGeneration++
 		generation := b.remoteGeneration
 		b.remoteStartup = cancel
 		b.mu.Unlock()
-		directory, err := b.connectServer(ctx, profile, "", generation)
+		view, err := b.connectServer(ctx, profile, "", generation)
 		b.mu.Lock()
 		superseded := b.remoteGeneration != generation
 		if !superseded {
@@ -99,24 +110,36 @@ func (b *Browser) ConnectStartupServer() (startupServerView, error) {
 		}
 		b.mu.Unlock()
 		if superseded {
-			return startupServerView{}, nil
+			return serverView{}, nil
 		}
-		return startupServerView{Name: profile.Name, Directory: directory}, err
+		return view, err
 	}
-	return startupServerView{}, nil
+	return serverView{}, nil
 }
 
-func (b *Browser) ConnectSavedServer(expected remote.Profile) (remote.Directory, error) {
+func (b *Browser) ConnectSavedServer(expected remote.Profile) (serverView, error) {
 	profiles, err := b.workspace.ServerProfiles("list", "", remote.Profile{})
 	if err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	for _, profile := range profiles {
 		if profile == expected && profile.OnDemand && profile.CanConnectUnattended() {
+			b.mu.Lock()
+			var id string
+			for _, conn := range b.connections {
+				if conn.profile == profile {
+					id = conn.id
+					break
+				}
+			}
+			b.mu.Unlock()
+			if id != "" {
+				return b.SelectServer(id)
+			}
 			return b.ConnectServer(profile, "")
 		}
 	}
-	return remote.Directory{}, errors.New("automatic connection is unavailable for this saved profile")
+	return serverView{}, errors.New("automatic connection is unavailable for this saved profile")
 }
 
 func (b *Browser) supersedeServerStartup() uint64 {
@@ -130,55 +153,141 @@ func (b *Browser) supersedeServerStartup() uint64 {
 	return b.remoteGeneration
 }
 
-func (b *Browser) connectServer(ctx context.Context, profile remote.Profile, secret string, generation uint64) (remote.Directory, error) {
+func (b *Browser) connectServer(ctx context.Context, profile remote.Profile, secret string, generation uint64) (serverView, error) {
 	if err := ctx.Err(); err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	secret, err := b.serverSecret(profile, secret)
 	if err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	session, err := remote.ConnectFiles(ctx, profile, secret)
 	if err != nil {
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
 	directory, err := session.List(ctx, profile.Start)
 	if err != nil {
 		_ = session.Close()
-		return remote.Directory{}, err
+		return serverView{}, err
 	}
+	return b.registerServer(ctx, generation, profile, session, directory)
+}
+
+func (b *Browser) registerServer(ctx context.Context, generation uint64, profile remote.Profile, session remote.FileSession, directory remote.Directory) (serverView, error) {
 	b.mu.Lock()
 	if b.remoteGeneration != generation || ctx.Err() != nil {
 		b.mu.Unlock()
 		_ = session.Close()
-		return remote.Directory{}, context.Canceled
+		return serverView{}, context.Canceled
 	}
-	previous := b.remote
-	b.remote = session
-	b.remoteText, b.remoteTextToken = nil, ""
+	conn := &serverConnection{id: rand.Text(), profile: profile, session: session}
+	b.connections = append(b.connections, conn)
+	view := b.activateServerLocked(conn, directory)
 	b.mu.Unlock()
-	if previous != nil {
-		_ = previous.Close()
-	}
-	return directory, nil
+	return view, nil
 }
 
-func (b *Browser) DisconnectServer() {
+func (b *Browser) activateServerLocked(conn *serverConnection, directory remote.Directory) serverView {
+	b.remote = conn
+	b.remoteText, b.remoteTextToken = nil, ""
+	conn.path = directory.Path
+	return serverView{ID: conn.id, Name: conn.profile.Name, HasDraft: conn.external != nil, Directory: directory}
+}
+
+// Only expose display fields. A saved profile may contain key paths and credential references.
+type connectedServer struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	Host     string `json:"host"`
+	User     string `json:"user"`
+	Port     int    `json:"port"`
+	Path     string `json:"path"`
+	Active   bool   `json:"active"`
+}
+
+func (b *Browser) ConnectedServers() []connectedServer {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	result := make([]connectedServer, 0, len(b.connections))
+	for _, conn := range b.connections {
+		p := conn.profile
+		result = append(result, connectedServer{ID: conn.id, Name: p.Name, Protocol: p.Protocol,
+			Host: p.Host, User: p.User, Port: p.Port, Path: conn.path, Active: conn == b.remote})
+	}
+	return result
+}
+
+func (b *Browser) SelectServer(id string) (serverView, error) {
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return serverView{}, err
+	}
+	defer finish()
+	generation := b.supersedeServerStartup()
+	b.mu.Lock()
+	index := slices.IndexFunc(b.connections, func(c *serverConnection) bool { return c.id == id })
+	if index < 0 {
+		b.mu.Unlock()
+		return serverView{}, errors.New("服务器已断开")
+	}
+	conn := b.connections[index]
+	directory := conn.path
+	b.mu.Unlock()
+
+	// Do not redirect transfers until the selected server has returned its listing.
+	view, err := conn.session.List(ctx, directory)
+	if err != nil {
+		return serverView{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if generation != b.remoteGeneration || ctx.Err() != nil {
+		return serverView{}, context.Canceled
+	}
+	return b.activateServerLocked(conn, view), nil
+}
+
+func (b *Browser) DisconnectServer(id string) string {
+	b.mu.Lock()
+	index := slices.IndexFunc(b.connections, func(c *serverConnection) bool { return c.id == id })
+	if index < 0 {
+		b.mu.Unlock()
+		return ""
+	}
+	conn := b.connections[index]
+	// A server may be unreachable. Keep external edits accessible even then.
+	var draft string
+	if conn.external != nil {
+		draft = conn.external.draft
+	}
+	b.remoteGeneration++
+	b.connections = slices.Delete(b.connections, index, index+1)
+	if b.remote == conn {
+		b.remote = nil
+		b.remoteText, b.remoteTextToken = nil, ""
+	}
+	b.mu.Unlock()
+	_ = conn.session.Close()
+	return draft
+}
+
+func (b *Browser) closeServers() {
 	b.mu.Lock()
 	b.remoteGeneration++
 	if b.remoteStartup != nil {
 		b.remoteStartup()
 		b.remoteStartup = nil
 	}
-	session := b.remote
-	b.remote = nil
+	connections := b.connections
+	b.connections, b.remote = nil, nil
 	b.remoteText, b.remoteTextToken = nil, ""
 	b.mu.Unlock()
-	if session != nil {
-		_ = session.Close()
+	for _, conn := range connections {
+		_ = conn.session.Close()
 	}
 }
 
@@ -188,7 +297,7 @@ func (b *Browser) activeServer() (remote.FileSession, error) {
 	if b.remote == nil {
 		return nil, errors.New("connect a server first")
 	}
-	return b.remote, nil
+	return b.remote.session, nil
 }
 
 func (b *Browser) ListServer(directory string) (remote.Directory, error) {
@@ -201,7 +310,17 @@ func (b *Browser) ListServer(directory string) (remote.Directory, error) {
 	if err != nil {
 		return remote.Directory{}, err
 	}
-	return session.List(ctx, directory)
+	view, err := session.List(ctx, directory)
+	if err != nil {
+		return remote.Directory{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remote == nil || b.remote.session != session || ctx.Err() != nil {
+		return remote.Directory{}, context.Canceled
+	}
+	b.remote.path = view.Path
+	return view, nil
 }
 
 func (b *Browser) PreviewServerText(directory, name string) (textPreview, error) {
@@ -265,7 +384,7 @@ func (b *Browser) OpenServerTextEditor(directory, name string) (serverTextDraft,
 	token := rand.Text()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.remote != session || ctx.Err() != nil {
+	if b.remote == nil || b.remote.session != session || ctx.Err() != nil {
 		return serverTextDraft{}, errors.New("the active connection has changed")
 	}
 	b.remoteText, b.remoteTextToken = edit, token
@@ -287,12 +406,12 @@ func (b *Browser) SaveServerTextEditor(token, content string) error {
 	}
 	defer finish()
 	b.mu.Lock()
-	edit, session, currentToken := b.remoteText, b.remote, b.remoteTextToken
+	edit, conn, currentToken := b.remoteText, b.remote, b.remoteTextToken
 	b.mu.Unlock()
-	if edit == nil || token == "" || token != currentToken {
+	if conn == nil || edit == nil || token == "" || token != currentToken {
 		return errors.New("open the remote editor again before saving")
 	}
-	if err := edit.Save(ctx, session, content); err != nil {
+	if err := edit.Save(ctx, conn.session, content); err != nil {
 		return err
 	}
 	b.DiscardServerTextEditor(token)

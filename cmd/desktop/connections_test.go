@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"xfolder/internal/remote"
+)
+
+type testFileSession struct {
+	remote.FileSession
+	closed int
+	err    error
+	onList func()
+}
+
+func (s *testFileSession) Close() error { s.closed++; return nil }
+func (s *testFileSession) List(_ context.Context, path string) (remote.Directory, error) {
+	if s.onList != nil {
+		s.onList()
+	}
+	return remote.Directory{Path: path}, s.err
+}
+
+func openTestServer(t *testing.T, b *Browser, session *testFileSession, host string) string {
+	t.Helper()
+	view, err := b.registerServer(t.Context(), b.supersedeServerStartup(), remote.Profile{Name: "same", Host: host}, session, remote.Directory{Path: "/"})
+	if err != nil || view.ID == "" {
+		t.Fatalf("register: %v %v", view, err)
+	}
+	return view.ID
+}
+
+func TestSwitchConnectedServers(t *testing.T) {
+	b := new(Browser)
+	defer b.closeServers()
+	first, second := new(testFileSession), new(testFileSession)
+	a := openTestServer(t, b, first, "a")
+	if _, err := b.ListServer("/project"); err != nil {
+		t.Fatal(err)
+	}
+	b.remote.external = &externalServerEdit{session: first, draft: "local-copy"}
+	other := openTestServer(t, b, second, "b")
+	if b.KeepExternalServerDraft() != "" {
+		t.Fatal("draft crossed servers")
+	}
+	servers := b.ConnectedServers()
+	if len(servers) != 2 || servers[0].ID != a || servers[0].Active || servers[0].Path != "/project" || servers[1].ID != other || !servers[1].Active || first.closed != 0 {
+		t.Fatalf("unexpected connections: %+v", servers)
+	}
+	first.err = errors.New("unavailable")
+	if _, err := b.SelectServer(a); err == nil {
+		t.Fatal("failed listing should not activate the server")
+	}
+	if current, _ := b.activeServer(); current != second {
+		t.Fatal("failed switch changed destination")
+	}
+	first.err = nil
+	view, err := b.SelectServer(a)
+	if err != nil || view.ID != a || view.Directory.Path != "/project" || !view.HasDraft || b.KeepExternalServerDraft() != "local-copy" {
+		t.Fatalf("restore: %+v %v", view, err)
+	}
+	b.DisconnectServer(other)
+	if current, _ := b.activeServer(); current != first || first.closed != 0 || second.closed != 1 {
+		t.Fatal("wrong session closed")
+	}
+	if _, err := b.SelectServer(other); err == nil {
+		t.Fatal("switched to a closed session")
+	}
+	b.closeServers()
+	if len(b.ConnectedServers()) != 0 || first.closed != 1 || second.closed != 1 {
+		t.Fatal("shutdown did not close exactly once")
+	}
+}
+
+func TestServerSelectionSuperseded(t *testing.T) {
+	b := new(Browser)
+	defer b.closeServers()
+	first, second := new(testFileSession), new(testFileSession)
+	a := openTestServer(t, b, first, "a")
+	other := openTestServer(t, b, second, "b")
+	first.onList = func() {
+		b.DisconnectServer(a)
+	}
+	if _, err := b.SelectServer(a); !errors.Is(err, context.Canceled) {
+		t.Fatal("late listing accepted")
+	}
+	b.remote.external = &externalServerEdit{session: second, draft: "offline-copy"}
+	if draft := b.DisconnectServer(other); draft != "offline-copy" {
+		t.Fatal("disconnect lost draft path")
+	}
+	if _, err := b.activeServer(); err == nil {
+		t.Fatal("active server after disconnect")
+	}
+}

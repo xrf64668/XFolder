@@ -8,8 +8,13 @@ function terminalAppearance() {
     fontSize: Math.round(parseFloat(style.fontSize) * 0.875),
     theme: {
       background: color("--panel"), foreground: color("--ink"), cursor: color("--accent"),
-      selectionBackground: "#528bff55",
-      ...(light && { green: "#137746", yellow: "#916100", blue: "#1d4ed8", cyan: "#087785" }),
+      selectionBackground: light ? "#528bff55" : color("--accent") + "50",
+      ...(light ? { green: "#137746", yellow: "#916100", blue: "#1d4ed8", cyan: "#087785" } : {
+        cursorAccent: color("--on-action"),
+        red: color("--error"), green: "#9EC79A", yellow: color("--archive"),
+        blue: color("--blue"), magenta: color("--violet"), cyan: color("--teal"),
+        white: color("--ink"), brightBlack: color("--file"),
+      }),
     },
   };
 }
@@ -87,7 +92,7 @@ function bindTerminalPanel(currentPane, report) {
     const options = terminalAppearance();
     for (const session of sessions) session.term.options = options;
     fit();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "style"] });
 
   function updateAvailability() {
     statusButton.disabled = !sessions.length && toggleButton.disabled;
@@ -235,7 +240,7 @@ function bindServerShell(dialog, report) {
   new MutationObserver(() => {
     if (current) current.term.options = terminalAppearance();
     fit();
-  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-accent", "style"] });
   function display(visible) {
     panel.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(visible));

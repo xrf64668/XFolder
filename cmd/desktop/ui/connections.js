@@ -65,6 +65,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   let connectedName = "";
   let connectionId = "";
   let hasConnections = false;
+  let liveEdit;
   let connectionChange = 0;
   let startupError = "";
   let draft;
@@ -94,20 +95,28 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   function showPage(page) {
     const files = page === "files";
     const choosing = page === "connections";
+    const editing = page === "edit";
+    dialog.dataset.serverPage = page;
+    if (!editing) liveEdit = null;
+    close.textContent = editing ? "取消" : "关闭";
     dialog.dataset.files = String(files);
     if (!files) {
       dialog.style.removeProperty("width");
       dialog.style.removeProperty("height");
     }
     chooser.hidden = newServer.hidden = !choosing;
-    switchServer.hidden = choosing || (!hasConnections && !saved.length);
+    switchServer.hidden = editing || choosing || (!hasConnections && !saved.length);
     switchServer.textContent = files ? "切换服务器" : "服务器列表";
     directory.hidden = !files;
-    settings.hidden = choosing || !browser;
+    settings.hidden = editing || choosing || !browser;
     settings.textContent = files ? "连接配置" : "返回文件";
-    dialog.querySelector("#servers-title").textContent = files ? connectedName : "服务器连接";
-    editor.open = page === "settings";
-    editor.hidden = dialog.querySelector(".server-system-share").hidden = choosing;
+    dialog.querySelector("#servers-title").textContent = editing ? "编辑服务器" : files ? connectedName : "服务器连接";
+    editor.open = editing || page === "settings";
+    editor.hidden = choosing;
+    dialog.querySelector(".server-system-share").hidden = choosing || editing;
+    profiles.parentElement.hidden = editing;
+    remove.hidden = Boolean(liveEdit);
+    dialog.querySelector("[data-server-save]").textContent = editing ? "保存" : "保存配置";
     if (files) renderLocal();
     else dialog.querySelector(".server-body").scrollTop = 0;
   }
@@ -162,48 +171,64 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       throw error;
     }
   }
+  async function editServer(server) {
+    if (!canLeaveDraft()) return;
+    const edit = server.id ? await api().ServerProfileForEdit(server.id) : null;
+    fillName(edit ? edit.previous : server.name);
+    if (edit) setFields(edit.profile);
+    liveEdit = edit;
+    showPage("edit");
+    updateLoginHints();
+    form.elements.name.focus();
+  }
   function connectionRow(server) {
     const row = document.createElement("li");
     const open = document.createElement("button");
     open.type = "button";
     open.className = "library-item";
     if (server.active) open.setAttribute("aria-current", "true");
-    addDesktopIcon(open, "server");
+    const icon = document.createElement("i");
+    icon.className = "server-symbol";
+    addDesktopIcon(icon, "server");
     const label = document.createElement("span");
     const endpoint = document.createElement("small");
-    const pathLabel = document.createElement("small");
     const host = server.host.includes(":") && !server.host.startsWith("[") ? "[" + server.host + "]" : server.host;
     const account = server.protocol === "rclone" ? server.host :
       (server.user ? server.user + "@" : "") + host + (server.port ? ":" + server.port : "");
+    const protocol = {webdav: "WebDAV", rclone: "rclone"}[server.protocol] || "SFTP";
     label.textContent = server.name;
-    endpoint.textContent = (server.protocol || "sftp").toUpperCase() + " · " + account;
-    pathLabel.textContent = server.path || server.start || "";
-    open.title = [server.name, endpoint.textContent, pathLabel.textContent].filter(Boolean).join("\n");
-    open.append(label, endpoint);
-    if (pathLabel.textContent) open.append(pathLabel);
-    row.append(open);
-    if (!server.id) {
-      const connect = document.createElement("strong");
-      connect.textContent = "连接";
-      open.append(connect);
-      open.onclick = () => call(() => connectSaved(server));
-      const editProfile = document.createElement("button");
-      editProfile.type = "button";
-      editProfile.textContent = "编辑";
-      editProfile.setAttribute("aria-label", "编辑 " + server.name);
-      editProfile.onclick = () => {
-        if (running) return;
-        report("");
-        fillName(server.name);
-        showPage("settings");
-      };
-      row.append(editProfile);
-      return row;
+    endpoint.textContent = protocol + " · " + account;
+    const folder = server.path || server.start;
+    open.title = [server.name, endpoint.textContent, folder].filter(Boolean).join("\n");
+    open.append(icon, label, endpoint);
+    if (folder) {
+      const pathLabel = document.createElement("small");
+      pathLabel.className = "server-row-path";
+      addDesktopIcon(pathLabel, "folder");
+      pathLabel.append(folder);
+      open.append(pathLabel);
     }
     if (server.active) {
       const current = document.createElement("strong");
       current.textContent = "当前";
       open.append(current);
+    }
+    const editProfile = document.createElement("button");
+    editProfile.type = "button";
+    editProfile.className = "server-edit-profile";
+    editProfile.textContent = "编辑";
+    editProfile.setAttribute("aria-label", "编辑 " + server.name + " " + account);
+    editProfile.onclick = () => call(() => editServer(server));
+
+    const action = document.createElement("button");
+    action.type = "button";
+    action.className = server.id ? "server-end" : "server-connect";
+    action.textContent = server.id ? "断开" : "连接";
+    action.setAttribute("aria-label", action.textContent + " " + server.name + " " + account);
+    row.append(open, editProfile, action);
+    if (!server.id) {
+      open.onclick = action.onclick = () => call(() => connectSaved(server));
+      return row;
     }
     open.onclick = () => call(async () => {
       if (!canLeaveDraft()) return;
@@ -214,13 +239,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       activate(result);
       report("");
     });
-    const end = document.createElement("button");
-    end.type = "button";
-    end.textContent = "断开";
-    end.setAttribute("aria-label", "断开 " + server.name + " " + account);
-    end.onclick = () => call(() => disconnect(server.id));
-    end.className = "server-end";
-    row.append(end);
+    action.onclick = () => call(() => disconnect(server.id));
     return row;
   }
   async function showConnections() {
@@ -236,6 +255,11 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     saved = panel.saved.map(item => item.profile);
     fillName(profiles.value || connectedName);
     hasConnections = panel.connected.length > 0;
+    const current = panel.connected.find(item => item.id === connectionId);
+    if (current && current.name !== connectedName) {
+      connectedName = current.name;
+      dialog.querySelector("[data-shell-name]").textContent = connectedName;
+    }
     copySecret.value = "";
     connections.replaceChildren(...panel.connected.map(connectionRow));
     disconnected.replaceChildren(...panel.saved.filter(item => !item.connected).map(item => connectionRow(item.profile)));
@@ -332,6 +356,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     items.scrollTop = 0;
     if (updateEditor) showPage(view ? "files" : "settings");
     else {
+      if (dialog.dataset.serverPage === "edit") return;
       settings.hidden = !view || !chooser.hidden;
       switchServer.hidden = (!hasConnections && !saved.length) || !chooser.hidden;
       if (view && !directory.hidden) renderLocal();
@@ -532,9 +557,10 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   function updateLoginHints() {
     const user = form.elements.user.value.trim();
     userCase.hidden = form.elements.protocol.value !== "sftp" || user === "root" || !/^root$/i.test(user);
-    const current = saved.find(item => item.name === profiles.value);
+    const current = liveEdit?.profile ?? saved.find(item => item.name === profiles.value);
     const canReuse = current?.credential && current.auth === "password" && form.elements.remember.checked &&
-      current.name === form.elements.name.value.trim() && current.user === user && current.host === form.elements.host.value.trim() &&
+      (dialog.dataset.serverPage === "edit" || current.name === form.elements.name.value.trim()) &&
+      current.user === user && current.host === form.elements.host.value.trim() &&
       current.port === Number(form.elements.port.value) && current.fingerprint === fingerprint.value.trim() &&
       (current.protocol || "sftp") === form.elements.protocol.value && current.auth === form.elements.auth.value;
     form.elements.secret.placeholder = canReuse ? "留空使用已保存的凭据" : "";
@@ -687,22 +713,23 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     finally {
       running = false;
       dialog.removeAttribute("aria-busy");
-      close.textContent = "关闭";
+      close.textContent = dialog.dataset.serverPage === "edit" ? "取消" : "关闭";
       dismissButton.title = "关闭";
       dismissButton.setAttribute("aria-label", dismissButton.title);
     }
   }
   async function dismiss() {
     if (running) await api().CancelOperation().catch(() => {});
+    else if (dialog.dataset.serverPage === "edit") await call(showConnections);
     else if (canLeaveDraft()) dialog.close();
   }
   profiles.addEventListener("change", () => { if (!running) setFields(saved.find(profile => profile.name === profiles.value)); });
   close.addEventListener("click", dismiss);
   dismissButton.addEventListener("click", dismiss);
   dialog.addEventListener("cancel", event => {
-    if (running || !canLeaveDraft()) {
+    if (running || dialog.dataset.serverPage === "edit" || !canLeaveDraft()) {
       event.preventDefault();
-      if (running) dismiss();
+      if (running || dialog.dataset.serverPage === "edit") dismiss();
     }
   });
   dialog.addEventListener("close", () => {
@@ -710,6 +737,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     dialog.dataset.docked = document.documentElement.dataset.remoteDocked = "false";
     dock.textContent = "停靠";
     dock.title = "停靠在本地窗格旁";
+    liveEdit = null;
     form.elements.secret.value = copySecret.value = "";
     clearPreview();
     clearDraft();
@@ -718,6 +746,10 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   form.addEventListener("submit", event => {
     event.preventDefault();
     if (!editor.open || !canLeaveDraft()) return;
+    if (dialog.dataset.serverPage === "edit") {
+      dialog.querySelector("[data-server-save]").click();
+      return;
+    }
     const profile = readProfile();
     call(async () => {
       if (profile.protocol === "sftp" && profile.auth === "password" &&
@@ -748,8 +780,17 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     if (!await checkFingerprint(profile)) return;
     const secret = form.elements.secret.value;
     const remember = !form.elements.remember.disabled && form.elements.remember.checked;
-    saved = await api().SaveServerProfile(profiles.value, profile, remember, secret);
+    saved = liveEdit
+      ? await api().SaveConnectedServerProfile(liveEdit, profile, remember, secret)
+      : await api().SaveServerProfile(profiles.value, profile, remember, secret);
     profilesChanged(saved);
+    if (dialog.dataset.serverPage === "edit") {
+      const editedLive = Boolean(liveEdit);
+      form.elements.secret.value = "";
+      await showConnections();
+      report(editedLive ? "已保存。当前连接保持不变，登录设置下次连接时生效。" : "已保存服务器配置");
+      return;
+    }
     switchServer.hidden = false;
     fillName(profile.name);
     if (!remember) form.elements.secret.value = secret;
@@ -759,6 +800,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     if (!profiles.value) return;
     saved = await api().ServerProfiles("remove", profiles.value, {});
     profilesChanged(saved);
+    if (dialog.dataset.serverPage === "edit") return showConnections();
     switchServer.hidden = !hasConnections && !saved.length;
     fillName("");
   }));

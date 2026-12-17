@@ -70,7 +70,52 @@ func (b *Browser) ChooseSSHKey(public bool) (string, error) {
 	return remote.NormalizePublicKey(string(data))
 }
 
+type serverProfileEdit struct {
+	ID       string         `json:"id"`
+	Previous string         `json:"previous"`
+	Profile  remote.Profile `json:"profile"`
+}
+
+// Resolve the selected session without activating it. The same name alone is
+// insufficient to associate an unsaved session with a stored login.
+func (b *Browser) ServerProfileForEdit(id string) (serverProfileEdit, error) {
+	var profile remote.Profile
+	b.mu.Lock()
+	for _, conn := range b.connections {
+		if conn.id == id {
+			profile = conn.profile
+			break
+		}
+	}
+	b.mu.Unlock()
+	if profile.Name == "" {
+		return serverProfileEdit{}, errors.New("服务器已断开")
+	}
+	profiles, err := b.workspace.ServerProfiles("list", "", remote.Profile{})
+	if err != nil {
+		return serverProfileEdit{}, err
+	}
+	for _, saved := range profiles {
+		if connectionIdentity(profile) == connectionIdentity(saved) {
+			return serverProfileEdit{ID: id, Previous: saved.Name, Profile: saved}, nil
+		}
+	}
+	profile.Credential = ""
+	if !profile.CanConnectUnattended() {
+		profile.OnDemand, profile.AutoStartup = false, false
+	}
+	return serverProfileEdit{ID: id, Profile: profile}, nil
+}
+
+func (b *Browser) SaveConnectedServerProfile(edit serverProfileEdit, profile remote.Profile, remember bool, secret string) ([]remote.Profile, error) {
+	return b.saveServerProfile(edit.Previous, profile, remember, secret, &edit)
+}
+
 func (b *Browser) SaveServerProfile(previous string, profile remote.Profile, remember bool, secret string) ([]remote.Profile, error) {
+	return b.saveServerProfile(previous, profile, remember, secret, nil)
+}
+
+func (b *Browser) saveServerProfile(previous string, profile remote.Profile, remember bool, secret string, edit *serverProfileEdit) ([]remote.Profile, error) {
 	key, err := remote.NormalizePublicKey(profile.PublicKey)
 	if err != nil {
 		return nil, err
@@ -78,9 +123,23 @@ func (b *Browser) SaveServerProfile(previous string, profile remote.Profile, rem
 	profile.PublicKey = key
 	b.settingsMu.Lock()
 	defer b.settingsMu.Unlock()
-	old, err := b.savedServerProfile(previous)
-	if err != nil {
-		return nil, err
+	var old *remote.Profile
+	if edit != nil {
+		current, err := b.ServerProfileForEdit(edit.ID)
+		if err != nil {
+			return nil, err
+		}
+		if current != *edit {
+			return nil, errors.New("服务器配置已更改，请重新打开编辑页")
+		}
+		if current.Previous != "" {
+			old = &current.Profile
+		}
+	} else {
+		old, err = b.savedServerProfile(previous)
+		if err != nil {
+			return nil, err
+		}
 	}
 	profile.Credential = ""
 	if remember && !profile.CanStoreCredential() {
@@ -121,6 +180,21 @@ func (b *Browser) SaveServerProfile(previous string, profile remote.Profile, rem
 		return nil, err
 	}
 	b.supersedeServerStartup()
+	if edit != nil {
+		// Only the display name may change on a live session. An updated
+		// endpoint appears separately until the user explicitly connects.
+		renamed := edit.Profile
+		renamed.Name = profile.Name
+		if connectionIdentity(renamed) == connectionIdentity(profile) {
+			b.mu.Lock()
+			for _, conn := range b.connections {
+				if conn.id == edit.ID || old != nil && connectionIdentity(conn.profile) == connectionIdentity(*old) {
+					conn.profile.Name = profile.Name
+				}
+			}
+			b.mu.Unlock()
+		}
+	}
 	if old != nil && old.Credential != profile.Credential {
 		return profiles, forgetServerCredential(old)
 	}

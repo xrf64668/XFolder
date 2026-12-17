@@ -140,3 +140,74 @@ func TestSavedServerPanel(t *testing.T) {
 		t.Fatal("accepted a stale saved profile")
 	}
 }
+
+func TestConnectedProfileEdit(t *testing.T) {
+	dir := t.TempDir()
+	w, err := browser.Launch([]string{"--state", filepath.Join(dir, "state.json")}, [2]string{dir, dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Browser{workspace: w}
+	defer b.closeServers()
+	profile := remote.Profile{Protocol: "webdav", Name: "team", Host: "example.invalid", Port: 443, User: "dev", Auth: "password"}
+	if _, err := b.SaveServerProfile("", profile, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	first, second := new(testFileSession), new(testFileSession)
+	a, err := b.registerServer(t.Context(), b.supersedeServerStartup(), profile, first, remote.Directory{Path: "/docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := profile
+	other.User = "tester"
+	c, err := b.registerServer(t.Context(), b.supersedeServerStartup(), other, second, remote.Directory{Path: "/test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.remote.external = &externalServerEdit{session: second, draft: "local-copy"}
+	temp, err := b.ServerProfileForEdit(c.ID)
+	if err != nil || temp.Previous != "" || temp.Profile != other {
+		t.Fatalf("temporary session matched another account: %+v %v", temp, err)
+	}
+	if _, err := b.SaveConnectedServerProfile(temp, other, false, ""); err == nil {
+		t.Fatal("overwrote a saved profile with the same name")
+	}
+	edit, err := b.ServerProfileForEdit(a.ID)
+	if err != nil || edit.Previous != profile.Name || edit.Profile != profile {
+		t.Fatalf("wrong edit target: %+v %v", edit, err)
+	}
+	profile.Name, profile.Start = "renamed", "/next"
+	if _, err := b.SaveConnectedServerProfile(edit, profile, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	panel, err := b.ServerPanel()
+	if err != nil || len(panel.Saved) != 1 || !panel.Saved[0].Connected || len(panel.Connected) != 2 ||
+		panel.Connected[0].Name != profile.Name || panel.Connected[0].Path != "/docs" || !panel.Connected[1].Active ||
+		panel.Connected[1].Name != other.Name || b.KeepExternalServerDraft() != "local-copy" {
+		t.Fatalf("editing changed the live sessions: %+v %v", panel, err)
+	}
+	edit, err = b.ServerProfileForEdit(a.ID)
+	if err != nil || edit.Profile != profile {
+		t.Fatalf("did not load updated profile: %+v %v", edit, err)
+	}
+	profile.Host = "next.invalid"
+	if _, err := b.SaveConnectedServerProfile(edit, profile, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SaveConnectedServerProfile(edit, edit.Profile, false, ""); err == nil {
+		t.Fatal("accepted a stale edit")
+	}
+	panel, err = b.ServerPanel()
+	if err != nil || panel.Saved[0].Connected || panel.Saved[0].Profile.Host != profile.Host ||
+		panel.Connected[0].Host != edit.Profile.Host || first.closed != 0 || second.closed != 0 {
+		t.Fatalf("live endpoint changed: %+v %v", panel, err)
+	}
+	other.Name = "test"
+	if _, err := b.SaveConnectedServerProfile(temp, other, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.DisconnectServer(c.ID)
+	if _, err := b.ServerProfileForEdit(c.ID); err == nil {
+		t.Fatal("opened an editor for a disconnected session")
+	}
+}

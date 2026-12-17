@@ -117,29 +117,37 @@ func (b *Browser) ConnectStartupServer() (serverView, error) {
 	return serverView{}, nil
 }
 
+// A change to presentation or launch preferences does not create another login.
+// Keep the name, endpoint and authentication identity distinct, including rclone config paths.
+func connectionIdentity(p remote.Profile) remote.Profile {
+	if p.Protocol == "" {
+		p.Protocol = "sftp"
+	}
+	p.Icon, p.Start, p.Credential = "", "", ""
+	p.OnDemand, p.AutoStartup = false, false
+	return p
+}
+
 func (b *Browser) ConnectSavedServer(expected remote.Profile) (serverView, error) {
-	profiles, err := b.workspace.ServerProfiles("list", "", remote.Profile{})
+	profile, err := b.savedServerProfile(expected.Name)
 	if err != nil {
 		return serverView{}, err
 	}
-	for _, profile := range profiles {
-		if profile == expected && profile.OnDemand && profile.CanConnectUnattended() {
-			b.mu.Lock()
-			var id string
-			for _, conn := range b.connections {
-				if conn.profile == profile {
-					id = conn.id
-					break
-				}
-			}
+	// A panel click is explicit. OnDemand only controls automatic sidebar connections.
+	if profile == nil || *profile != expected {
+		return serverView{}, errors.New("服务器配置已更改，请重新打开服务器列表")
+	}
+	identity := connectionIdentity(expected)
+	b.mu.Lock()
+	for _, conn := range b.connections {
+		if connectionIdentity(conn.profile) == identity {
+			id := conn.id
 			b.mu.Unlock()
-			if id != "" {
-				return b.SelectServer(id)
-			}
-			return b.ConnectServer(profile, "")
+			return b.SelectServer(id)
 		}
 	}
-	return serverView{}, errors.New("automatic connection is unavailable for this saved profile")
+	b.mu.Unlock()
+	return b.ConnectServer(*profile, "")
 }
 
 func (b *Browser) supersedeServerStartup() uint64 {
@@ -209,16 +217,46 @@ type connectedServer struct {
 	Active   bool   `json:"active"`
 }
 
+type savedServer struct {
+	Profile   remote.Profile `json:"profile"`
+	Connected bool           `json:"connected"`
+}
+
+type serverPanel struct {
+	Connected []connectedServer `json:"connected"`
+	Saved     []savedServer     `json:"saved"`
+}
+
 func (b *Browser) ConnectedServers() []connectedServer {
+	return b.serverPanel(nil).Connected
+}
+
+func (b *Browser) ServerPanel() (serverPanel, error) {
+	profiles, err := b.workspace.ServerProfiles("list", "", remote.Profile{})
+	if err != nil {
+		return serverPanel{}, err
+	}
+	return b.serverPanel(profiles), nil
+}
+
+func (b *Browser) serverPanel(profiles []remote.Profile) serverPanel {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	result := make([]connectedServer, 0, len(b.connections))
+	panel := serverPanel{
+		Connected: make([]connectedServer, 0, len(b.connections)),
+		Saved:     make([]savedServer, 0, len(profiles)),
+	}
+	live := make(map[remote.Profile]bool, len(b.connections))
 	for _, conn := range b.connections {
 		p := conn.profile
-		result = append(result, connectedServer{ID: conn.id, Name: p.Name, Protocol: p.Protocol,
+		live[connectionIdentity(p)] = true
+		panel.Connected = append(panel.Connected, connectedServer{ID: conn.id, Name: p.Name, Protocol: p.Protocol,
 			Host: p.Host, User: p.User, Port: p.Port, Path: conn.path, Active: conn == b.remote})
 	}
-	return result
+	for _, p := range profiles {
+		panel.Saved = append(panel.Saved, savedServer{Profile: p, Connected: live[connectionIdentity(p)]})
+	}
+	return panel
 }
 
 func (b *Browser) SelectServer(id string) (serverView, error) {

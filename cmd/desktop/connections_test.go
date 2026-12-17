@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 
+	"xfolder/internal/browser"
 	"xfolder/internal/remote"
 )
 
@@ -92,5 +94,49 @@ func TestServerSelectionSuperseded(t *testing.T) {
 	}
 	if _, err := b.activeServer(); err == nil {
 		t.Fatal("active server after disconnect")
+	}
+}
+
+func TestSavedServerPanel(t *testing.T) {
+	dir := t.TempDir()
+	w, err := browser.Launch([]string{"--state", filepath.Join(dir, "state.json")}, [2]string{dir, dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Browser{workspace: w}
+	defer b.closeServers()
+	profile := remote.Profile{Protocol: "webdav", Name: "team", Host: "example.invalid", Port: 443, User: "dev", Auth: "password"}
+	if _, err := b.SaveServerProfile("", profile, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	check := func(live int, connected bool) {
+		t.Helper()
+		panel, err := b.ServerPanel()
+		if err != nil || len(panel.Connected) != live || len(panel.Saved) != 1 || panel.Saved[0].Connected != connected {
+			t.Fatalf("unexpected panel: %+v %v", panel, err)
+		}
+	}
+	check(0, false)
+	other := profile
+	other.User = "other"
+	if _, err := b.registerServer(t.Context(), b.supersedeServerStartup(), other, new(testFileSession), remote.Directory{Path: "/other"}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, false)
+	current := profile
+	current.Icon = "folder"
+	view, err := b.registerServer(t.Context(), b.supersedeServerStartup(), current, new(testFileSession), remote.Directory{Path: "/docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(2, true)
+	reused, err := b.ConnectSavedServer(profile)
+	if err != nil || reused.ID != view.ID || reused.Directory.Path != "/docs" {
+		t.Fatalf("did not reuse live session: %+v %v", reused, err)
+	}
+	b.DisconnectServer(view.ID)
+	check(1, false)
+	if _, err := b.ConnectSavedServer(other); err == nil {
+		t.Fatal("accepted a stale saved profile")
 	}
 }

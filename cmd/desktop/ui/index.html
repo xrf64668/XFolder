@@ -665,7 +665,16 @@
         <button type="button" class="server-dismiss" data-icon="close" aria-label="关闭" title="关闭"></button>
       </header>
       <div class="server-body">
-        <ul class="server-connections" aria-label="已连接的服务器" hidden></ul>
+        <div class="server-chooser" hidden>
+          <section>
+            <h3 id="servers-connected">已连接</h3>
+            <ul class="server-connections" aria-labelledby="servers-connected"></ul>
+          </section>
+          <section>
+            <h3 id="servers-disconnected">未连接</h3>
+            <ul class="server-connections" aria-labelledby="servers-disconnected"></ul>
+          </section>
+        </div>
         <details class="server-profile" open>
           <summary>连接配置</summary>
           <div class="server-fields">

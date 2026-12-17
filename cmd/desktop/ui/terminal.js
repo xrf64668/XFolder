@@ -123,7 +123,7 @@ function bindTerminalPanel(currentPane, report) {
     lastShown = active;
     for (const item of sessions) {
       item.view.hidden = item !== active;
-      item.tab.setAttribute("aria-pressed", String(item === active));
+      item.select.setAttribute("aria-pressed", String(item === active));
     }
     active.tab.scrollIntoView({ block: "nearest", inline: "nearest" });
     fit();
@@ -147,17 +147,31 @@ function bindTerminalPanel(currentPane, report) {
   async function open(index, snapshot, row = -1, bookmark = "") {
     if (!bookmark && (!snapshot || snapshot.missingPath)) return;
     const view = document.createElement("div");
-    const tab = document.createElement("button");
-    tab.type = "button";
-    tab.textContent = "启动中…";
+    const tab = document.createElement("div");
+    tab.className = "terminal-tab";
+    const select = document.createElement("button");
+    const label = document.createElement("span");
+    label.textContent = "启动中…";
+    select.append(label);
+    const end = document.createElement("button");
+    select.type = end.type = "button";
+    end.className = "terminal-tab-close";
+    end.setAttribute("aria-label", "关闭正在启动的终端");
+    addDesktopIcon(end, "close");
+    tab.append(select, end);
     const term = new Terminal({
       ...terminalAppearance(), fontFamily: 'Menlo, Consolas, "Liberation Mono", monospace',
       cursorBlink: true, scrollback: 5000, minimumContrastRatio: 4.5,
     });
     const fitAddon = new FitAddon.FitAddon();
-    const session = { term, fit: fitAddon, view, tab, index };
+    const session = { term, fit: fitAddon, view, tab, select, index };
     term.loadAddon(fitAddon);
-    tab.addEventListener("click", () => show(session));
+    select.addEventListener("click", () => show(session));
+    end.addEventListener("click", () => {
+      const background = active !== session;
+      close(session);
+      if (background) active?.term.focus();
+    });
     sessions.push(session);
     tabs.append(tab);
     views.append(view);
@@ -171,8 +185,14 @@ function bindTerminalPanel(currentPane, report) {
       session.id = info.id;
       session.path = info.path;
       const name = info.path.split(/[\\/]/).pop() || info.path;
-      tab.textContent = sessions.some(item => item.tab.textContent === name) ? name + " · " + info.id : name;
-      tab.title = info.shell + " · " + info.path;
+      label.textContent = name;
+      if (sessions.some(item => item !== session && item.select.textContent === name)) {
+        select.append(" · " + info.id);
+      }
+      select.title = info.shell + " · " + info.path;
+      end.title = "关闭终端 " + select.textContent;
+      end.setAttribute("aria-label", end.title);
+      if (active === session) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
       receiveTerminal(session, error => report(index, error), close);
     } catch (error) {
       close(session);

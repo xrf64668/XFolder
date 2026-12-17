@@ -174,3 +174,30 @@ func TestTerminalShutdown(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalCloseOneSession(t *testing.T) {
+	b, view := terminalFixture(t)
+	start := func() int {
+		t.Helper()
+		info, err := b.StartTerminal(0, view.Revision, -1, "", 100, 22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ID
+	}
+	first, second := start(), start()
+	b.CloseTerminal(first)
+	if b.ReadTerminal(first) != "" || b.WriteTerminal(first, "closed") == nil {
+		t.Fatal("closed terminal still available")
+	}
+	// Split the marker so the command echo cannot satisfy the check.
+	command := "printf 'still-%s\\n' running\r"
+	if runtime.GOOS == "windows" {
+		command = "Write-Output ('still-' + 'running')\r"
+	}
+	if err := b.WriteTerminal(second, command); err != nil {
+		t.Fatal(err)
+	}
+	readUntil(t, b, second, "still-running")
+	b.CloseTerminal(second)
+}

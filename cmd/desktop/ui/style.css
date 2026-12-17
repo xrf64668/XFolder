@@ -1951,6 +1951,7 @@ body > .workspace { grid-row: 3; }
   grid-column: 1;
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
   height: min(var(--terminal-height, 32vh), 60vh);
@@ -1963,10 +1964,40 @@ body > .workspace { grid-row: 3; }
 .terminal-tools { background: var(--material); padding: .2rem .5rem; font-size: .75rem; border-bottom: 1px solid var(--line); }
 .terminal-tools strong { color: var(--secondary); margin-right: .45rem; white-space: nowrap; }
 .terminal-tools .chrome-button { flex: none; min-height: 1.5rem; padding: .25rem .375rem; }
-.terminal-tabs { flex: 1; overflow-x: auto; scrollbar-width: thin; }
-.terminal-tabs button { flex: none; max-width: 18rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; padding: .2rem .55rem; background: transparent; border: 0; color: var(--secondary); }
-.terminal-tabs button:hover { background: var(--hover); }
-.terminal-tabs button[aria-pressed="true"] { background: var(--accent-tint); color: var(--accent); }
+.terminal-tabs { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.terminal-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: min(18rem, 100%);
+  padding-right: .125rem;
+  border-radius: .375rem;
+  color: var(--secondary);
+}
+.terminal-tab:hover { background: var(--hover); }
+.terminal-tab:has([aria-pressed="true"]) { background: var(--accent-tint); color: var(--accent); }
+.terminal-tab button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: .2rem .375rem .2rem .55rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+}
+.terminal-tab button:focus-visible { outline-offset: -2px; }
+.terminal-tab span { overflow: hidden; text-overflow: ellipsis; }
+.terminal-tab .terminal-tab-close {
+  flex: none;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  padding: 0;
+}
+.terminal-tab-close:hover { background: var(--strong-line); color: var(--ink); }
+.terminal-tab-close .chrome-icon { width: .875rem; height: .875rem; }
 .terminal-views { min-height: 0; overflow: hidden; margin: .4rem .55rem; }
 .terminal-views > div, .terminal-views .xterm { height: 100%; }
 .terminal-views .xterm .xterm-viewport { background-color: var(--panel); }

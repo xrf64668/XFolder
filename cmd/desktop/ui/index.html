@@ -828,6 +828,7 @@
         </section>
       </div>
       <footer class="server-footer">
+        <p class="server-shell-notice" hidden>重新连接会结束这台服务器当前的 Shell。</p>
         <p class="operation-feedback" role="status" hidden></p>
         <div class="dialog-actions">
           <button type="button" data-server-remove>移除</button>
@@ -835,6 +836,7 @@
             <button type="button" data-server-close class="operation-cancel">关闭</button>
             <button type="button" data-server-new data-icon="add" hidden>新建连接</button>
             <button type="button" data-server-save>保存配置</button>
+            <button type="button" data-server-reconnect class="server-primary" hidden>保存并重新连接</button>
             <button type="submit" class="operation-confirm">连接</button>
           </div>
         </div>

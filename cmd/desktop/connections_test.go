@@ -211,3 +211,76 @@ func TestConnectedProfileEdit(t *testing.T) {
 		t.Fatal("opened an editor for a disconnected session")
 	}
 }
+
+func TestSaveAndReconnectServer(t *testing.T) {
+	dir := t.TempDir()
+	w, err := browser.Launch([]string{"--state", filepath.Join(dir, "state.json")}, [2]string{dir, dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Browser{workspace: w}
+	defer b.closeServers()
+	p := remote.Profile{Protocol: "webdav", Name: "team", Host: "one.invalid", Port: 443, User: "dev", Auth: "password"}
+	if _, err := b.SaveServerProfile("", p, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	first, second := new(testFileSession), new(testFileSession)
+	view, err := b.registerServer(t.Context(), b.supersedeServerStartup(), p, first, remote.Directory{Path: "/docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.remote.external = &externalServerEdit{session: first, draft: "local-copy"}
+	otherID := openTestServer(t, b, second, "other.invalid")
+	edit, err := b.ServerProfileForEdit(view.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := p
+	next.Name, next.Host, next.Start = "renamed", "two.invalid", "/project"
+	checkOriginal := func() {
+		t.Helper()
+		panel, err := b.ServerPanel()
+		if err != nil || len(panel.Saved) != 1 || panel.Saved[0].Profile != p || len(panel.Connected) != 2 ||
+			panel.Connected[0].ID != view.ID || panel.Connected[0].Path != "/docs" ||
+			!panel.Connected[1].Active || first.closed != 0 || second.closed != 0 {
+			t.Fatalf("original state changed: %+v %v", panel, err)
+		}
+	}
+	failure := errors.New("directory inaccessible")
+	_, err = b.saveAndReconnectServer(edit, next, false, "once", func(context.Context, remote.Profile, string) (remote.FileSession, remote.Directory, error) {
+		return nil, remote.Directory{}, failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	checkOriginal()
+	cancelled := new(testFileSession)
+	_, err = b.saveAndReconnectServer(edit, next, false, "once", func(context.Context, remote.Profile, string) (remote.FileSession, remote.Directory, error) {
+		b.CancelOperation()
+		return cancelled, remote.Directory{}, nil
+	})
+	if !errors.Is(err, context.Canceled) || cancelled.closed != 1 {
+		t.Fatalf("cancel did not close the new session: %v", err)
+	}
+	checkOriginal()
+	replacement := new(testFileSession)
+	result, err := b.saveAndReconnectServer(edit, next, false, "once", func(_ context.Context, profile remote.Profile, secret string) (remote.FileSession, remote.Directory, error) {
+		checkOriginal()
+		if profile != next || secret != "once" {
+			t.Fatal("incorrect reconnect parameters")
+		}
+		return replacement, remote.Directory{Path: profile.Start}, nil
+	})
+	if err != nil || result.View.ID == view.ID || result.View.Directory.Path != next.Start || result.Draft != "local-copy" ||
+		result.View.HasDraft || len(result.Profiles) != 1 || result.Profiles[0] != next {
+		t.Fatalf("unexpected reconnect result: %+v %v", result, err)
+	}
+	panel, err := b.ServerPanel()
+	if err != nil || len(panel.Connected) != 2 || !panel.Connected[0].Active || panel.Connected[0].ID != result.View.ID ||
+		panel.Connected[1].ID != otherID || !panel.Saved[0].Connected || first.closed != 1 || second.closed != 0 || replacement.closed != 0 {
+		t.Fatalf("wrong session replaced: %+v %v", panel, err)
+	}
+	if _, err := b.SaveAndReconnectServer(edit, next, false, ""); err == nil {
+		t.Fatal("reused stale edit")
+	}
+}

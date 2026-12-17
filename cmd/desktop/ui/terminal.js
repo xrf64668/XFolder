@@ -323,6 +323,7 @@ function bindServerShell(dialog, report) {
   };
   divider.ondblclick = () => panel.style.removeProperty("--shell-height");
   return {
+    hasSession(id) { return sessions.has(id); },
     activate(id, shellId, name) {
       if (current) current.container.hidden = true;
       activeId = id;

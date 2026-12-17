@@ -116,13 +116,22 @@ func (b *Browser) SaveServerProfile(previous string, profile remote.Profile, rem
 }
 
 func (b *Browser) saveServerProfile(previous string, profile remote.Profile, remember bool, secret string, edit *serverProfileEdit) ([]remote.Profile, error) {
+	b.settingsMu.Lock()
+	defer b.settingsMu.Unlock()
+	old, err := b.prepareServerProfile(previous, &profile, remember, secret, edit)
+	if err != nil {
+		return nil, err
+	}
+	return b.commitServerProfile(previous, profile, secret, edit, old)
+}
+
+// Validate the edit and bind any reused credential before dialing or writing.
+func (b *Browser) prepareServerProfile(previous string, profile *remote.Profile, remember bool, secret string, edit *serverProfileEdit) (*remote.Profile, error) {
 	key, err := remote.NormalizePublicKey(profile.PublicKey)
 	if err != nil {
 		return nil, err
 	}
 	profile.PublicKey = key
-	b.settingsMu.Lock()
-	defer b.settingsMu.Unlock()
 	var old *remote.Profile
 	if edit != nil {
 		current, err := b.ServerProfileForEdit(edit.ID)
@@ -150,7 +159,7 @@ func (b *Browser) saveServerProfile(previous string, profile remote.Profile, rem
 			return nil, errors.New("请输入要保存的密码或私钥口令。")
 		}
 		profile.Credential = old.Credential
-		if serverCredentialAccount(profile) != serverCredentialAccount(*old) {
+		if serverCredentialAccount(*profile) != serverCredentialAccount(*old) {
 			return nil, errors.New("服务器地址或登录信息已更改，请重新输入密码或私钥口令。")
 		}
 	}
@@ -167,6 +176,13 @@ func (b *Browser) saveServerProfile(previous string, profile remote.Profile, rem
 	if err := profile.Validate(); err != nil {
 		return nil, err
 	}
+	return old, nil
+}
+
+// Caller holds settingsMu. A non-nil list means the write succeeded even if
+// removing the previous credential subsequently failed.
+func (b *Browser) commitServerProfile(previous string, profile remote.Profile, secret string, edit *serverProfileEdit, old *remote.Profile) ([]remote.Profile, error) {
+	newCredential := profile.Credential != "" && secret != ""
 	if newCredential {
 		if err := addCredential(serverCredentialService, serverCredentialAccount(profile), secret); err != nil {
 			return nil, fmt.Errorf("could not save the server credential: %w", err)

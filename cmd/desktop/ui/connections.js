@@ -18,6 +18,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   const secretLabel = dialog.querySelector("[data-server-secret-label]");
   const userCase = dialog.querySelector("[data-server-user-case]");
   const remove = dialog.querySelector("[data-server-remove]");
+  const save = dialog.querySelector("[data-server-save]");
+  const reconnect = dialog.querySelector("[data-server-reconnect]");
   const upload = dialog.querySelector("[data-server-upload]");
   const download = dialog.querySelector("[data-server-download]");
   const stash = dialog.querySelector("[data-server-shelf]");
@@ -116,7 +118,10 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     dialog.querySelector(".server-system-share").hidden = choosing || editing;
     profiles.parentElement.hidden = editing;
     remove.hidden = Boolean(liveEdit);
-    dialog.querySelector("[data-server-save]").textContent = editing ? "保存" : "保存配置";
+    save.textContent = editing ? "保存" : "保存配置";
+    save.classList.toggle("server-primary", editing && !liveEdit);
+    reconnect.hidden = !liveEdit;
+    dialog.querySelector(".server-shell-notice").hidden = !liveEdit || !shell.hasSession(liveEdit.id);
     if (files) renderLocal();
     else dialog.querySelector(".server-body").scrollTop = 0;
   }
@@ -747,7 +752,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     event.preventDefault();
     if (!editor.open || !canLeaveDraft()) return;
     if (dialog.dataset.serverPage === "edit") {
-      dialog.querySelector("[data-server-save]").click();
+      save.click();
       return;
     }
     const profile = readProfile();
@@ -775,7 +780,38 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       }
     });
   });
-  dialog.querySelector("[data-server-save]").addEventListener("click", () => call(async () => {
+  reconnect.addEventListener("click", () => call(async () => {
+    if (!liveEdit || !canLeaveDraft()) return;
+    const profile = readProfile();
+    const secret = form.elements.secret.value;
+    const remember = !form.elements.remember.disabled && form.elements.remember.checked;
+    if (profile.protocol === "sftp" && profile.auth === "password" &&
+        !secret && !(remember && liveEdit.profile.credential)) {
+      form.elements.secret.focus();
+      throw new Error("请输入 SFTP 登录密码。");
+    }
+    if (!await checkFingerprint(profile)) return;
+    connectionChange++;
+    startupError = "";
+    editor.inert = true;
+    save.disabled = reconnect.disabled = true;
+    report("正在重新连接…");
+    try {
+      const result = await api().SaveAndReconnectServer(liveEdit, profile, remember, secret);
+      shell.disconnect(liveEdit.id);
+      saved = result.profiles;
+      fillName(result.view.name);
+      activate(result.view);
+      profilesChanged(saved);
+      const draftNote = result.draft ? "本地草稿保留在 " + result.draft : "";
+      report(["已保存并重新连接", draftNote, result.warning].filter(Boolean).join("。"), Boolean(result.warning));
+    } finally {
+      editor.inert = false;
+      save.disabled = reconnect.disabled = false;
+      form.elements.secret.value = "";
+    }
+  }));
+  save.addEventListener("click", () => call(async () => {
     const profile = readProfile();
     if (!await checkFingerprint(profile)) return;
     const secret = form.elements.secret.value;

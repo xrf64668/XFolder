@@ -172,16 +172,102 @@ func (b *Browser) connectServer(ctx context.Context, profile remote.Profile, sec
 	if err := ctx.Err(); err != nil {
 		return serverView{}, err
 	}
-	session, err := remote.ConnectFiles(ctx, profile, secret)
+	session, directory, err := openServer(ctx, profile, secret)
 	if err != nil {
 		return serverView{}, err
+	}
+	return b.registerServer(ctx, generation, profile, session, directory)
+}
+
+func openServer(ctx context.Context, profile remote.Profile, secret string) (remote.FileSession, remote.Directory, error) {
+	session, err := remote.ConnectFiles(ctx, profile, secret)
+	if err != nil {
+		return nil, remote.Directory{}, err
 	}
 	directory, err := session.List(ctx, profile.Start)
 	if err != nil {
 		_ = session.Close()
-		return serverView{}, err
+		return nil, remote.Directory{}, err
 	}
-	return b.registerServer(ctx, generation, profile, session, directory)
+	return session, directory, nil
+}
+
+type reconnectResult struct {
+	View     serverView       `json:"view"`
+	Profiles []remote.Profile `json:"profiles"`
+	Draft    string           `json:"draft"`
+	Warning  string           `json:"warning"`
+}
+
+func (b *Browser) SaveAndReconnectServer(edit serverProfileEdit, profile remote.Profile, remember bool, secret string) (reconnectResult, error) {
+	return b.saveAndReconnectServer(edit, profile, remember, secret, openServer)
+}
+
+type serverOpener func(context.Context, remote.Profile, string) (remote.FileSession, remote.Directory, error)
+
+func (b *Browser) saveAndReconnectServer(edit serverProfileEdit, profile remote.Profile, remember bool, secret string, open serverOpener) (reconnectResult, error) {
+	ctx, finish, err := b.beginOperation()
+	if err != nil {
+		return reconnectResult{}, err
+	}
+	defer finish()
+	generation := b.supersedeServerStartup()
+	old, err := b.prepareServerProfile(edit.Previous, &profile, remember, secret, &edit)
+	if err != nil {
+		return reconnectResult{}, err
+	}
+	login := secret
+	if remember && secret == "" {
+		// A rename still needs the original name for the credential lookup.
+		login, err = b.serverSecret(*old, "")
+		if err != nil {
+			return reconnectResult{}, err
+		}
+	}
+	// Keep the original session and settings usable until the new directory opens.
+	if err := ctx.Err(); err != nil {
+		return reconnectResult{}, err
+	}
+	session, directory, err := open(ctx, profile, login)
+	if err != nil {
+		return reconnectResult{}, err
+	}
+	// Close the candidate on failure, or the replaced session after the swap.
+	toClose := session
+	defer func() { _ = toClose.Close() }()
+
+	b.settingsMu.Lock()
+	defer b.settingsMu.Unlock()
+	b.mu.Lock()
+	stale := generation != b.remoteGeneration || ctx.Err() != nil
+	b.mu.Unlock()
+	if stale {
+		return reconnectResult{}, context.Canceled
+	}
+	profiles, err := b.commitServerProfile(edit.Previous, profile, secret, &edit, old)
+	if profiles == nil {
+		return reconnectResult{}, err
+	}
+	result := reconnectResult{Profiles: profiles}
+	if err != nil {
+		result.Warning = err.Error()
+	}
+	b.mu.Lock()
+	index := slices.IndexFunc(b.connections, func(c *serverConnection) bool { return c.id == edit.ID })
+	if index < 0 {
+		b.mu.Unlock()
+		return reconnectResult{}, errors.New("配置已保存，原连接已关闭")
+	}
+	previous := b.connections[index]
+	if previous.external != nil {
+		result.Draft = previous.external.draft
+	}
+	next := &serverConnection{id: rand.Text(), profile: profile, session: session}
+	b.connections[index] = next
+	result.View = b.activateServerLocked(next, directory)
+	b.mu.Unlock()
+	toClose = previous.session
+	return result, nil
 }
 
 func (b *Browser) registerServer(ctx context.Context, generation uint64, profile remote.Profile, session remote.FileSession, directory remote.Directory) (serverView, error) {

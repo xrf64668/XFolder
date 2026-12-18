@@ -42,46 +42,44 @@
   --ease: cubic-bezier(.22, .68, .24, 1);
 }
 
+/* Shared with the appearance previews. Keep terminal colors as hex values. */
 :root[data-theme="dark"], .night-sample {
   color-scheme: dark;
-  --canvas: #131419;
-  --panel: #1C1D22;
-  --material: #303137;
-  --glass: color-mix(in srgb, var(--material) 94%, transparent);
-  --dialog-material: #383940;
+  --canvas: #0D111A;
+  --panel: #151A24;
+  --material: #242D40;
+  --glass: color-mix(in srgb, var(--material) 92%, transparent);
+  --dialog-material: #293246;
   --dialog-highlight: rgb(255 255 255 / 7%);
-  --ink: #F2F2F6;
-  --secondary: #C0C2CC;
-  --disabled: #757983;
-  --line: rgb(223 228 246 / 8%);
-  --strong-line: rgb(223 228 246 / 16%);
-  --row-line: rgb(223 228 246 / 4%);
-  --control: #212227;
-  --hover: #2B2D33;
-  --press: #34363E;
+  --ink: #F3F6FD;
+  --secondary: #AFBCD2;
+  --disabled: #76839C;
+  --line: rgb(211 225 255 / 9%);
+  --strong-line: rgb(211 225 255 / 17%);
+  --row-line: rgb(211 225 255 / 4%);
+  --control: #192030;
+  --hover: color-mix(in srgb, var(--ink) 8%, var(--panel));
+  --press: color-mix(in srgb, var(--ink) 13%, var(--panel));
 
-  --blue: #8AC4FF;
-  --teal: #75E0CC;
-  --violet: #D5B3FF;
+  --blue: #83BDFF;
+  --teal: #65E1CA;
+  --violet: #C8A8FF;
   --accent: var(--blue);
-  --action: #98B9EB;
-  --action-hover: #AECCF8;
-  --action-press: #80A4DB;
-  --on-action: #15181E;
-  --accent-tint: #2A3342;
-  --active-border: #718FB9;
-  --selection: #33445E;
-  --active-row: #174E9F;
+  --action: #80B6FF;
+  --action-hover: #9ACAFF;
+  --action-press: #669FF4;
+  --on-action: #0C1320;
+  --active-row: #205FC7;
 
-  --folder: #64BFFD;
-  --code: #84BFB2;
-  --document: #D7A184;
-  --media: #B7A4D8;
-  --archive: #D1B378;
-  --file: #979EAB;
-  --error: #F2ABAF;
-  --error-tint: #482D35;
-  --scrim: rgb(9 10 13 / 55%);
+  --folder: #65C4FF;
+  --code: #69DAC0;
+  --document: #FF9C89;
+  --media: #C5A1FF;
+  --archive: #F5C573;
+  --file: #9DACCA;
+  --error: #FF9DAD;
+  --error-tint: #482735;
+  --scrim: rgb(4 6 12 / 58%);
   --panel-shadow: 0 1px 2px rgb(0 0 0 / 15%);
   --dialog-shadow: 0 18px 48px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 20%);
 }
@@ -104,105 +102,103 @@
   --accent-tint: var(--selection);
   --active-border: #B8A1E2;
 }
+/* A dark palette sets the hue of the window, files and preview independently
+   of the user's choice of control accent. */
+:is(:root[data-theme="dark"], .night-sample)[data-night="ocean"] {
+  --canvas: #04101C;
+  --material: #123654;
+  --panel: #081E32;
+  --dialog-material: #173E5C;
+  --control: #0D2841;
+  --ink: #EDFAFF;
+  --secondary: #A0C4DE;
+  --disabled: #6D90A9;
+  --blue: #6ED6FF;
+  --active-row: #0367B1;
+  --folder: #4BD5FF;
+  --file: #89B1D2;
+  --code: #64E3D4;
+  --media: #ABACFF;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="pine"] {
+  --canvas: #061310;
+  --material: #1A3B34;
+  --panel: #0D231F;
+  --dialog-material: #22473D;
+  --control: #122F29;
+  --ink: #EDF9F1;
+  --secondary: #A7C7BA;
+  --disabled: #729287;
+  --folder: #62DDB0;
+  --file: #96BCAE;
+  --code: #81CFF4;
+  --archive: #E4CA80;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="mocha"] {
+  --canvas: #18100F;
+  --material: #402E2A;
+  --panel: #251B19;
+  --dialog-material: #503932;
+  --control: #30211F;
+  --ink: #FFF4E6;
+  --secondary: #D5BBAA;
+  --disabled: #9A8075;
+  --folder: #FFBD71;
+  --file: #C7AB99;
+  --document: #FF927D;
+  --archive: #F0D189;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="plum"] {
+  --canvas: #150E20;
+  --material: #392D50;
+  --panel: #21192F;
+  --dialog-material: #46365E;
+  --control: #2C213D;
+  --ink: #F9F1FF;
+  --secondary: #C8B6DF;
+  --disabled: #907AA9;
+  --folder: #CB9BFF;
+  --file: #B6A3CC;
+  --media: #FF99C3;
+  --document: #FFAF99;
+}
+:is(:root[data-theme="dark"], .night-sample)[data-night="onyx"] {
+  --canvas: #040405;
+  --material: #202023;
+  --panel: #0C0C0E;
+  --dialog-material: #29292D;
+  --control: #161619;
+  --ink: #FAFAFC;
+  --secondary: #B6B6BF;
+  --disabled: #7C7C86;
+  --blue: #83BAFF;
+  --active-row: #115ECB;
+  --folder: #91CFFF;
+  --file: #B0B4C1;
+  --line: rgb(255 255 255 / 8%);
+  --strong-line: rgb(255 255 255 / 16%);
+}
 :root[data-theme="dark"][data-accent="teal"], :root[data-accent="teal"] .night-sample {
   --accent: var(--teal);
-  --action: #83C6B6;
-  --action-hover: #A1DACC;
-  --action-press: #6CB2A2;
-  --accent-tint: #253835;
-  --selection: #294943;
-  --active-row: #07594F;
-  --active-border: #609E90;
+  --action: #67D8C0;
+  --action-hover: #88E8D3;
+  --action-press: #4DBEA9;
+  --active-row: #007569;
 }
 :root[data-theme="dark"][data-accent="violet"], :root[data-accent="violet"] .night-sample {
   --accent: var(--violet);
-  --action: #B5A2E6;
-  --action-hover: #CDBDF5;
-  --action-press: #A18BD6;
-  --accent-tint: #353044;
-  --selection: #463B5F;
-  --active-row: #5B379B;
-  --active-border: #9481C0;
+  --action: #C4A3FF;
+  --action-hover: #D6BFFF;
+  --action-press: #B08BEB;
+  --active-row: #7043C0;
 }
-/* Use the actual surface colors in the settings thumbnails, even in light mode. */
-:is(:root[data-theme="dark"], .night-sample)[data-night="ocean"] {
-  --canvas: #08121F;
-  --material: #1B3452;
-  --panel: #0C1B30;
-  --dialog-material: #253D5B;
-  --control: #0B1727;
-  --ink: #E1ECFB;
-  --secondary: #ADBED7;
-  --disabled: #70859F;
-  --folder: #55C4FF;
-  --file: #8DA7C4;
-  --code: #74C9CC;
-  --media: #B4ACF0;
-}
-:is(:root[data-theme="dark"], .night-sample)[data-night="pine"] {
-  --canvas: #0A1715;
-  --material: #213E37;
-  --panel: #102620;
-  --dialog-material: #28473D;
-  --control: #0E201C;
-  --ink: #E3F0E8;
-  --secondary: #B4CAC0;
-  --disabled: #708D82;
-  --folder: #68D6AB;
-  --file: #94AFA4;
-  --code: #96C9D6;
-  --archive: #D5C184;
-}
-:is(:root[data-theme="dark"], .night-sample)[data-night="mocha"] {
-  --canvas: #1B1411;
-  --material: #42332C;
-  --panel: #251B17;
-  --dialog-material: #493932;
-  --control: #211A16;
-  --ink: #F2E7D8;
-  --secondary: #CEBDAE;
-  --disabled: #948173;
-  --folder: #F6B978;
-  --file: #B9A292;
-  --document: #DE9682;
-  --archive: #DBBF76;
-}
-:is(:root[data-theme="dark"], .night-sample)[data-night="plum"] {
-  --canvas: #1B1321;
-  --material: #3E304C;
-  --panel: #241A30;
-  --dialog-material: #473655;
-  --control: #1F1726;
-  --ink: #F2E8F6;
-  --secondary: #CABCD6;
-  --disabled: #8E789F;
-  --folder: #D3A1FF;
-  --file: #AF99BC;
-  --media: #E69EBF;
-  --document: #DAA084;
-}
-:is(:root[data-theme="dark"], .night-sample)[data-night="onyx"] {
-  --canvas: #000000;
-  --material: #222327;
-  --panel: #0D0E11;
-  --dialog-material: #28292F;
-  --control: #141519;
-  --ink: #F3F4F7;
-  --secondary: #BBBFCA;
-  --disabled: #727276;
-  --folder: #62BCFF;
-  --file: #AFB7C8;
-  --code: #5FD9BF;
-  --document: #FFA082;
-  --media: #C9A4FF;
-  --archive: #F4C35B;
-}
-:is(:root[data-theme="dark"], .night-sample)[data-night]:not([data-night=""]) {
-  --hover: color-mix(in srgb, var(--ink) 6%, var(--panel));
-  --press: color-mix(in srgb, var(--ink) 11%, var(--panel));
-  --accent-tint: color-mix(in srgb, var(--accent) 10%, var(--panel));
-  --selection: color-mix(in srgb, var(--accent) 19%, var(--panel));
-  --active-border: color-mix(in srgb, var(--accent) 64%, var(--panel));
+:root[data-theme="dark"], .night-sample {
+  --accent-tint: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  --selection: color-mix(in srgb, var(--active-row) 34%, var(--panel));
+  --active-border: color-mix(in srgb, var(--accent) 78%, var(--active-row));
+  --preview-surface: color-mix(in srgb, var(--panel) 36%, var(--canvas));
+  --navigation-surface: color-mix(in srgb, var(--material) 32%, var(--panel));
+  --stripe: color-mix(in srgb, var(--ink) 3.2%, var(--panel));
 }
 :root[data-platform="darwin"] { -webkit-font-smoothing: antialiased; }
 :root {
@@ -528,7 +524,7 @@ button:disabled .transfer-arrow { color: inherit; }
 .folder-recovery { grid-row: 4; display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .4rem; margin: 0 .875rem .45rem; padding: .2rem .4rem; border-radius: .4rem; background: var(--error-tint); color: var(--error); font-size: .75rem; }
 .folder-recovery button { padding: .15rem .3rem; font-size: inherit; font-weight: 650; }
 
-.navigation { grid-row: 3; display: flex; align-items: stretch; gap: .25rem; min-width: 0; padding: .25rem .5rem; background: var(--material); border-block: 1px solid var(--line); }
+.navigation { grid-row: 3; display: flex; align-items: stretch; gap: .25rem; min-width: 0; padding: .25rem .5rem; background: var(--navigation-surface, var(--material)); border-block: 1px solid var(--line); }
 .pane:has(.navigation.bottom) { grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto auto; }
 .pane:has(.navigation.bottom) .folder-recovery { grid-row: 3; }
 .pane:has(.navigation.bottom) .pane-search { grid-row: 4; }
@@ -835,7 +831,7 @@ button:disabled .transfer-arrow { color: inherit; }
   font-size: .75rem;
 }
 .count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-inspector { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); min-height: 0; max-height: 30vh; gap: .625rem; padding: .5rem .875rem; overflow: auto; background: var(--panel); color: var(--secondary); border-top: 1px solid var(--line); font-size: .8125rem; }
+.file-inspector { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); min-height: 0; max-height: 30vh; gap: .625rem; padding: .5rem .875rem; overflow: auto; background: var(--preview-surface, var(--panel)); color: var(--secondary); border-top: 1px solid var(--line); font-size: .8125rem; }
 .file-inspector p, .file-inspector pre { margin: 0; }
 .inspector-content { min-width: 0; overflow-wrap: anywhere; font-size: .8125rem; }
 .inspector-content pre { white-space: pre-wrap; }
@@ -967,11 +963,39 @@ button:disabled .transfer-arrow { color: inherit; }
   background: color-mix(in srgb, var(--accent) 15%, var(--material));
 }
 :root[data-theme="dark"] .location[aria-current="true"]:not([data-bookmark]) {
-  background: color-mix(in srgb, var(--accent) 23%, var(--material));
+  color: white;
+  background: color-mix(in srgb, var(--active-row) 65%, var(--material));
+  box-shadow: inset 0 1px rgb(255 255 255 / 10%);
 }
 .workspace:not(.mono-sidebar) .location:not(:disabled, [data-bookmark]) .chrome-icon {
   color: var(--accent);
 }
+/* Tie the window frame to the palette. Reserve the strongest color for
+   the focused pane and its selection, even with several open folders. */
+:root[data-theme="dark"] :is(.topbar, .sidebar) {
+  background: var(--accessible-material, var(--glass));
+}
+:root[data-theme="dark"] .sidebar {
+  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--folder) 7%, transparent), transparent 35%,
+    color-mix(in srgb, var(--canvas) 46%, transparent));
+}
+:root[data-theme="dark"] .location[aria-current="true"]:not([data-bookmark]) .chrome-icon { color: currentColor; }
+:root[data-theme="dark"] .pane:not(.active) .tab.active {
+  background: color-mix(in srgb, var(--ink) 7%, var(--navigation-surface));
+  color: var(--secondary);
+}
+:root[data-theme="dark"] .pane.active :is(.pane-header, .tab-bar) {
+  background: color-mix(in srgb, var(--accent) 7%, var(--navigation-surface));
+}
+:root[data-theme="dark"] .pane.active .tab.active {
+  background: var(--active-row);
+  color: white;
+  box-shadow: inset 0 1px rgb(255 255 255 / 14%);
+}
+:root[data-theme="dark"] .pane.active .tab.active button:not(:disabled) { color: inherit; }
+:root[data-theme="dark"] .pane.active .tab.active button:hover { background: rgb(255 255 255 / 10%); }
+:root[data-theme="dark"] .pane.active .tab.active button:active { background: rgb(0 0 0 / 16%); }
+:root[data-theme="dark"] .pane-footer { background: var(--navigation-surface); }
 :root[data-theme="dark"] .entry-detail { font-weight: 500; }
 
 :root[data-theme="light"] .listing[data-view="list"] {
@@ -1000,7 +1024,7 @@ button:disabled .transfer-arrow { color: inherit; }
 @media not all and (prefers-contrast: more) {
   .listing[data-view="list"] .entries > li + li { border-color: transparent; }
   :where(.listing[data-view="list"] .entries > li:nth-child(even)) > .entry {
-    background-color: color-mix(in srgb, var(--ink) 5%, var(--panel));
+    background-color: var(--stripe, color-mix(in srgb, var(--ink) 5%, var(--panel)));
   }
 }
 .entry-disclosure, .archive-inline { display: none; }
@@ -1062,10 +1086,10 @@ button:disabled .transfer-arrow { color: inherit; }
 :where(.pane.active) .entry:is(:active, [aria-pressed="true"]) + .folder-size-overlay .entry-detail {
   color: var(--active-row-ink, white);
 }
-:root[data-theme="light"] .pane.active :is(.entry, .directory-tree-entry):is(:active, [aria-pressed="true"]) .entry-icon:not(.folder) {
+:root[data-theme] .pane.active :is(.entry, .directory-tree-entry):is(:active, [aria-pressed="true"]) .entry-icon:not(.folder) {
   --file-color: currentColor;
 }
-:root[data-theme="light"] .pane.active .entry-disclosure:has(+ [aria-pressed="true"]):not(:hover, :focus-visible) {
+:root[data-theme] .pane.active .entry-disclosure:has(+ [aria-pressed="true"]):not(:hover, :focus-visible) {
   color: var(--active-row-ink, white);
 }
 .directory-branch :is(.directory-branch-message, .directory-branch-more) {
@@ -1558,6 +1582,7 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
   }
   :root[data-theme="dark"][data-night] {
     --row-line: var(--strong-line);
+    --line: var(--secondary);
     --ink: #fff;
     --secondary: #D4D4D8;
     -webkit-font-smoothing: auto;

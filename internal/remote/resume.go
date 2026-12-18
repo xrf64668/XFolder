@@ -55,22 +55,33 @@ func (s *webdavSession) downloadRanges(ctx context.Context, source, target, cach
 	digest := sha256.Sum256([]byte(s.address(source) + "\x00" + s.user + "\x00" + target + "\x00" +
 		version + "\x00" + strconv.FormatInt(size, 10)))
 	checkpoint := hex.EncodeToString(digest[:]) + ".part"
-	job, err := os.CreateTemp(cache, ".download-")
-	if err != nil {
-		return fileops.Result{}, err
-	}
-	name := filepath.Base(job.Name())
-	job.Close()
-	defer root.Remove(name)
-	if info, err := root.Lstat(checkpoint); err == nil && info.Mode().IsRegular() {
-		// Claim the checkpoint so overlapping windows never append to the same file.
-		_ = root.Rename(checkpoint, name)
-	}
-	job, err = root.OpenFile(name, os.O_RDWR, 0600)
-	if err != nil {
-		return fileops.Result{}, err
+	var job *os.File
+	if dir := checkpointDir(ctx); dir != "" {
+		// A durable task already holds an exclusive lease. Write directly to
+		// the versioned part so an abrupt exit does not lose the in-flight file.
+		job, err = openPartial(filepath.Join(dir, checkpoint))
+		if err != nil {
+			return fileops.Result{}, err
+		}
+	} else {
+		job, err = os.CreateTemp(cache, ".download-")
+		if err != nil {
+			return fileops.Result{}, err
+		}
+		name := filepath.Base(job.Name())
+		job.Close()
+		defer root.Remove(name)
+		if info, err := root.Lstat(checkpoint); err == nil && info.Mode().IsRegular() {
+			// Claim the checkpoint so overlapping windows never append to the same file.
+			_ = root.Rename(checkpoint, name)
+		}
+		job, err = root.OpenFile(name, os.O_RDWR, 0600)
+		if err != nil {
+			return fileops.Result{}, err
+		}
 	}
 	defer job.Close()
+	name := filepath.Base(job.Name())
 	offset, err := job.Seek(0, io.SeekEnd)
 	if err != nil {
 		return fileops.Result{}, err
@@ -89,7 +100,7 @@ func (s *webdavSession) downloadRanges(ctx context.Context, source, target, cach
 		return fileops.Result{}, err
 	}
 	preserve := func(written int64) {
-		if written > 0 && written < size && job.Sync() == nil && job.Close() == nil {
+		if name != checkpoint && written > 0 && written < size && job.Sync() == nil && job.Close() == nil {
 			_ = root.Rename(name, checkpoint)
 		}
 	}

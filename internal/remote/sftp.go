@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -49,14 +50,15 @@ type Entry struct {
 }
 
 type Directory struct {
-	ShellID      string  `json:"shellId,omitempty"`
-	Writable     bool    `json:"writable"`
-	UniqueUpload bool    `json:"uniqueUpload,omitempty"`
-	Movable      bool    `json:"movable,omitempty"`
-	Shareable    bool    `json:"shareable"`
-	TextEdit     bool    `json:"textEdit"`
-	Path         string  `json:"path"`
-	Items        []Entry `json:"items"`
+	ShellID      string `json:"shellId,omitempty"`
+	Writable     bool   `json:"writable"`
+	UniqueUpload bool   `json:"uniqueUpload,omitempty"`
+	Movable      bool   `json:"movable,omitempty"`
+	Shareable    bool   `json:"shareable"`
+	TextEdit     bool   `json:"textEdit"`
+	Path         string `json:"path"
+ "path/filepath"`
+	Items []Entry `json:"items"`
 }
 
 type Session struct {
@@ -268,6 +270,11 @@ func authentication(ctx context.Context, profile Profile, secret string) (ssh.Au
 	}
 }
 
+func ConnectionLost(err error) bool {
+	var netErr net.Error
+	return errors.Is(err, sftp.ErrSSHFxConnectionLost) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF) || errors.As(err, &netErr)
+}
+
 func (s *Session) Close() error { return s.transport.Close() }
 
 func (s *Session) cancelWith(ctx context.Context) func() {
@@ -315,6 +322,9 @@ func (s *Session) Download(ctx context.Context, source, target string) (fileops.
 	}
 	if !info.Mode().IsRegular() {
 		return fileops.Result{}, errors.New("select a regular remote file")
+	}
+	if checkpointDir(ctx) != "" {
+		return s.downloadPartial(ctx, source, target, info)
 	}
 	input, err := s.client.Open(source)
 	if err != nil {
@@ -388,14 +398,35 @@ func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destinat
 	if !current.Mode().IsRegular() || !os.SameFile(current, source.Info) {
 		return "", fileops.ErrSourceChanged
 	}
-	temp := path.Join(path.Dir(destination), ".xfolder-upload-"+rand.Text())
-	out, err := s.client.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
+	dir := checkpointDir(ctx)
+	token := rand.Text()
+	if dir != "" {
+		token = filepath.Base(dir)
+		if current.Size() != source.Info.Size() || !current.ModTime().Equal(source.Info.ModTime()) {
+			return "", fileops.ErrSourceChanged
+		}
+	}
+	temp := path.Join(path.Dir(destination), ".xfolder-upload-"+token)
+	var offset int64
+	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if dir != "" {
+		if prior, statErr := s.client.Lstat(temp); statErr == nil {
+			if !prior.Mode().IsRegular() || prior.Size() > current.Size() {
+				return "", fileops.ErrSourceChanged
+			}
+			offset = prior.Size()
+			flags = os.O_RDWR
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return "", statErr
+		}
+	}
+	out, err := s.client.OpenFile(temp, flags)
 	if err != nil {
 		return "", err
 	}
 	renamed := false
 	defer func() {
-		if renamed {
+		if renamed || (dir != "" && operationErr != nil && context.Cause(ctx) != context.Canceled) {
 			return
 		}
 		if err := s.client.Remove(temp); err != nil {
@@ -403,7 +434,25 @@ func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destinat
 			operationErr = errors.Join(operationErr, fmt.Errorf("could not remove remote staging file %s: %w", temp, err))
 		}
 	}()
+	if offset > 0 {
+		if err = sameBoundary(file, out, offset); err == nil {
+			_, err = file.Seek(offset, io.SeekStart)
+		}
+		if err == nil {
+			_, err = out.Seek(offset, io.SeekStart)
+		}
+		if err != nil {
+			out.Close()
+			return "", err
+		}
+	}
+	if progress != nil && dir != "" {
+		report := progress
+		report(offset)
+		progress = func(n int64) { report(offset + n) }
+	}
 	size, err := io.Copy(out, uploadBody(ctx, file, progress))
+	size += offset
 	if err == nil {
 		if _, ok := s.client.HasExtension("fsync@openssh.com"); ok {
 			err = out.Sync()

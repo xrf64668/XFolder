@@ -156,6 +156,18 @@ func (s *rcloneSession) List(ctx context.Context, name string) (Directory, error
 }
 
 func (s *rcloneSession) Download(ctx context.Context, source, target string) (fileops.Result, error) {
+	if checkpointDir(ctx) != "" {
+		v, err := s.version(ctx, source)
+		if err != nil {
+			return fileops.Result{}, err
+		}
+		if v.IsDir {
+			return fileops.Result{}, errors.New("select a regular remote file")
+		}
+		if v.Size >= 0 && v.ModTime != "" {
+			return s.downloadPartial(ctx, source, target, v)
+		}
+	}
 	return fileops.ReceiveFile(ctx, target, path.Base(source), func(output *os.File) error {
 		cmd := s.command(ctx, "cat", nil, source)
 		cmd.Stdout = downloadOutput(ctx, output, 0, -1)

@@ -292,6 +292,7 @@ func (b *Browser) activateServerLocked(conn *serverConnection, directory remote.
 	b.remote = conn
 	b.remoteText, b.remoteTextToken = nil, ""
 	conn.path = directory.Path
+	b.attachTransfersLocked(conn)
 	return serverView{ID: conn.id, Name: conn.profile.Name, HasDraft: conn.external != nil, Directory: directory}
 }
 
@@ -411,13 +412,19 @@ func (b *Browser) closeServers() {
 		b.remoteStartup()
 		b.remoteStartup = nil
 	}
-	b.cancelTransfersLocked("")
+	b.suspendTransfersLocked()
 	connections := b.connections
 	b.connections, b.remote = nil, nil
 	b.remoteText, b.remoteTextToken = nil, ""
 	b.mu.Unlock()
 	for _, conn := range connections {
 		_ = conn.session.Close()
+	}
+	done := make(chan struct{})
+	go func() { b.transferWorkers.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
 	}
 }
 

@@ -1,7 +1,8 @@
 package remote
 
 import (
-	"context"
+	"bytes"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,7 +10,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+
+	"xfolder/internal/fileops"
 )
 
 func TestTransferWebDAVCheckpointProgress(t *testing.T) {
@@ -45,22 +49,110 @@ func TestTransferWebDAVCheckpointProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &webdavSession{base: base, http: server.Client()}
-	target, cache := t.TempDir(), t.TempDir()
-	var samples []string
-	ctx := WithTransferProgress(context.Background(), func(n, total int64) {
-		samples = append(samples, fmt.Sprintf("%d/%d", n, total))
-	})
-	if _, err := DownloadFile(ctx, s, "/file", target, cache); err == nil {
-		t.Fatal("short response succeeded")
+	for _, durable := range []bool{false, true} {
+		t.Run(fmt.Sprint(durable), func(t *testing.T) {
+			target, cache := t.TempDir(), t.TempDir()
+			parent := t.Context()
+			if durable {
+				parent = WithCheckpoint(parent, t.TempDir())
+			}
+			var samples []string
+			ctx := WithTransferProgress(parent, func(n, total int64) {
+				samples = append(samples, fmt.Sprintf("%d/%d", n, total))
+			})
+			if _, err := DownloadFile(ctx, s, "/file", target, cache); err == nil {
+				t.Fatal("short response succeeded")
+			}
+			samples = nil
+			if _, err := DownloadFile(ctx, s, "/file", target, cache); err != nil {
+				t.Fatal(err)
+			}
+			if len(samples) < 2 || samples[0] != "3/8" || samples[len(samples)-1] != "8/8" {
+				t.Fatal(samples)
+			}
+			if data, err := os.ReadFile(filepath.Join(target, "file")); err != nil || string(data) != "abcdefgh" {
+				t.Fatalf("%q %v", data, err)
+			}
+		})
 	}
-	samples = nil
-	if _, err := DownloadFile(ctx, s, "/file", target, cache); err != nil {
+}
+
+func TestTransferWebDAVUpload(t *testing.T) {
+	data := make([]byte, WebDAVBlockSize+1024)
+	rand.Read(data)
+	source := filepath.Join(t.TempDir(), "original")
+	if err := os.WriteFile(source, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if len(samples) < 2 || samples[0] != "3/8" || samples[len(samples)-1] != "8/8" {
-		t.Fatal(samples)
-	}
-	if data, err := os.ReadFile(filepath.Join(target, "file")); err != nil || string(data) != "abcdefgh" {
-		t.Fatalf("%q %v", data, err)
+	info, _ := os.Stat(source)
+	item := fileops.LocalItem{Path: source, Info: info}
+	for _, supportsRange := range []bool{false, true} {
+		t.Run(fmt.Sprint(supportsRange), func(t *testing.T) {
+			var staged []byte
+			var interrupted bool
+			var uploads int
+			var mu sync.Mutex
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				tag := fmt.Sprintf(`"v%d"`, uploads)
+				switch r.Method {
+				case http.MethodPut:
+					body, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if r.Header.Get("Content-Range") != "" {
+						if r.Header.Get("If-Match") != tag || len(body) != 1024 {
+							t.Errorf("invalid partial PUT %v", r.Header)
+						}
+						if !interrupted {
+							interrupted = true
+							w.WriteHeader(503)
+							return
+						}
+						if supportsRange {
+							staged = append(staged, body...)
+						} else {
+							staged = body
+						}
+					} else {
+						staged = body
+					}
+					uploads++
+					w.WriteHeader(201)
+				case "PROPFIND":
+					w.WriteHeader(207)
+					fmt.Fprintf(w, `<multistatus xmlns="DAV:"><response><href>%s</href><propstat><prop><getcontentlength>%d</getcontentlength><getetag>%s</getetag></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`, r.URL.Path, len(staged), tag)
+				case "MOVE":
+					if !bytes.Equal(staged, data) || r.Header.Get("Overwrite") != "F" || supportsRange && r.Header.Get("If-Match") != tag {
+						t.Error("invalid publication")
+					}
+					w.WriteHeader(201)
+				case "DELETE":
+					staged = nil
+					w.WriteHeader(204)
+				}
+			}))
+			defer server.Close()
+			base, _ := url.Parse(server.URL)
+			s := &webdavSession{base: base, http: server.Client()}
+			dir := t.TempDir()
+			if _, err := s.Upload(WithCheckpoint(t.Context(), dir), item, "/target", nil); err == nil {
+				t.Fatal("missing interruption")
+			}
+			start := int64(-1)
+			var once sync.Once
+			_, err := s.Upload(WithCheckpoint(t.Context(), dir), item, "/target", func(n int64) { once.Do(func() { start = n }) })
+			mu.Lock()
+			defer mu.Unlock()
+			if WebDAVRequiresRestart(dir) == supportsRange {
+				t.Fatal("wrong restart mode")
+			}
+			if err != nil || start != WebDAVBlockSize || supportsRange && uploads != 2 || !supportsRange && uploads != 3 {
+				t.Fatalf("resumed at %d, uploads %d, %v", start, uploads, err)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -120,6 +121,21 @@ func TestSFTPHostAndLogin(t *testing.T) {
 	}
 }
 
+// The in-memory handler otherwise stores a disconnected handle's TransferError
+// on the shared inode, making the same file unreadable on all future sessions.
+type testHandles struct {
+	sftp.FileReader
+	sftp.OpenFileWriter
+}
+
+func (h testHandles) Fileread(r *sftp.Request) (io.ReaderAt, error) {
+	f, err := h.FileReader.Fileread(r)
+	return struct{ io.ReaderAt }{f}, err
+}
+func (h testHandles) Filewrite(r *sftp.Request) (io.WriterAt, error) {
+	f, err := h.OpenFileWriter.Filewrite(r)
+	return struct{ io.WriterAt }{f}, err
+}
 func startTestSFTP(t *testing.T, cfg *ssh.ServerConfig) int {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -127,19 +143,22 @@ func startTestSFTP(t *testing.T, cfg *ssh.ServerConfig) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
+	files := sftp.InMemHandler()
+	handles := testHandles{files.FileGet, files.FilePut.(sftp.OpenFileWriter)}
+	files.FileGet, files.FilePut = handles, handles
 	go func() {
 		for {
 			socket, err := listener.Accept()
 			if err != nil {
 				return
 			}
-			go serveTestSFTP(socket, cfg)
+			go serveTestSFTP(socket, cfg, files)
 		}
 	}()
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig) {
+func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig, files sftp.Handlers) {
 	defer socket.Close()
 	_ = socket.SetDeadline(time.Now().Add(10 * time.Second))
 	conn, channels, requests, err := ssh.NewServerConn(socket, cfg)
@@ -149,11 +168,11 @@ func serveTestSFTP(socket net.Conn, cfg *ssh.ServerConfig) {
 	defer conn.Close()
 	go ssh.DiscardRequests(requests)
 	for channel := range channels {
-		go serveTestChannel(channel)
+		go serveTestChannel(channel, files)
 	}
 }
 
-func serveTestChannel(channel ssh.NewChannel) {
+func serveTestChannel(channel ssh.NewChannel, files sftp.Handlers) {
 	if channel.ChannelType() != "session" {
 		return
 	}
@@ -166,7 +185,7 @@ func serveTestChannel(channel ssh.NewChannel) {
 		switch req.Type {
 		case "subsystem":
 			_ = req.Reply(true, nil)
-			server := sftp.NewRequestServer(stream, sftp.InMemHandler())
+			server := sftp.NewRequestServer(stream, files)
 			defer server.Close()
 			_ = server.Serve()
 			return
@@ -400,5 +419,80 @@ func TestShellAndFileTransfer(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(data) != "上下传" {
 		t.Fatalf("download: %q %v", data, err)
+	}
+}
+
+func TestTransferSFTPRestart(t *testing.T) {
+	_, host := testSSHKey(t)
+	cfg := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, nil }}
+	cfg.AddHostKey(host)
+	profile := Profile{Name: "test", Host: "127.0.0.1", User: "test", Port: startTestSFTP(t, cfg), Protocol: "sftp", Auth: "password", Fingerprint: ssh.FingerprintSHA256(host.PublicKey())}
+	connect := func() *Session {
+		s, err := Connect(t.Context(), profile, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	data := make([]byte, 512<<10)
+	rand.Read(data)
+	name := filepath.Join(t.TempDir(), "a.bin")
+	if err := os.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(name)
+	item := fileops.LocalItem{Path: name, Info: info}
+	first := connect()
+	dir := t.TempDir()
+	ctx := WithCheckpoint(t.Context(), dir)
+	_, err := UploadFileWithProgress(ctx, first, item, "/a.bin", func(n int64) {
+		if n > 128<<10 {
+			first.socket.Close()
+		}
+	})
+	if err == nil {
+		t.Fatal("upload did not stop")
+	}
+	first.Close()
+	second := connect()
+	var start int64 = -1
+	_, err = UploadFileWithProgress(WithCheckpoint(t.Context(), dir), second, item, "/a.bin", func(n int64) {
+		if start < 0 {
+			start = n
+		}
+	})
+	if err != nil || start <= 0 || start >= info.Size() {
+		t.Fatalf("upload resumed at %d: %v", start, err)
+	}
+	target, cache := t.TempDir(), t.TempDir()
+	var received int64
+	download := WithTransferProgress(WithCheckpoint(t.Context(), cache), func(n, total int64) {
+		received = n
+		if n >= 128<<10 {
+			second.socket.Close()
+		}
+	})
+	_, err = second.Download(download, "/a.bin", target)
+	if err == nil || received <= 0 || received >= info.Size() {
+		t.Fatalf("network loss at %d: %v", received, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "a.bin")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial published")
+	}
+	third := connect()
+	start = -1
+	resume := WithTransferProgress(WithCheckpoint(t.Context(), cache), func(n, total int64) {
+		if start < 0 {
+			start = n
+		}
+	})
+	result, err := third.Download(resume, "/a.bin", target)
+	if err != nil || start != received {
+		t.Fatalf("download resumed at %d, want %d: %v", start, received, err)
+	}
+	got, err := os.ReadFile(result.Destination)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("resumed file mismatch: %v", err)
 	}
 }

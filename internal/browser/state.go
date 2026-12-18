@@ -105,6 +105,8 @@ func (w *Workspace) SaveMainWindowSize(size WindowSize) error {
 }
 
 // StateDirectory is the location of per-workspace data and integration files.
+func (w *Workspace) TransferDirectory() string { return w.store.path + ".transfers" }
+
 func (w *Workspace) StateDirectory() string { return filepath.Dir(w.store.path) }
 
 const stateVersion = 2

@@ -346,39 +346,52 @@ func (s *webdavSession) Upload(ctx context.Context, source fileops.LocalItem, de
 	if !info.Mode().IsRegular() || !os.SameFile(info, source.Info) {
 		return "", fileops.ErrSourceChanged
 	}
-	temp := path.Join(path.Dir(destination), ".xfolder-upload-"+rand.Text())
-	body := uploadBody(ctx, input, progress)
-	if info.Size() == 0 {
-		body = nil
-	}
-	created, err := s.send(ctx, http.MethodPut, temp, body, map[string]string{"If-None-Match": "*"}, info.Size())
-	if err != nil {
-		return temp, fmt.Errorf("could not confirm temporary upload %s: %w", temp, err)
-	}
-	created.Body.Close()
-	if created.StatusCode != http.StatusCreated && created.StatusCode != http.StatusNoContent {
-		return "", davError(created.StatusCode, "temporary upload")
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		response, err := s.send(cleanup, http.MethodDelete, temp, nil, nil, 0)
-		if err == nil {
-			response.Body.Close()
-			if response.StatusCode >= 300 && response.StatusCode != http.StatusNotFound {
-				err = davError(response.StatusCode, "cleanup")
-			}
-		}
+	var temp, tag string
+	if checkpointDir(ctx) != "" && info.Size() > WebDAVBlockSize {
+		temp, tag, err = s.uploadBlocks(ctx, input, destination, info.Size(), progress)
 		if err != nil {
-			staging = temp
-			operationErr = errors.Join(operationErr, fmt.Errorf("could not remove remote staging file %s: %w", temp, err))
+			return "", err
 		}
-	}()
+	}
+	if temp == "" {
+		temp = path.Join(path.Dir(destination), ".xfolder-upload-"+rand.Text())
+		body := uploadBody(ctx, input, progress)
+		if info.Size() == 0 {
+			body = nil
+		}
+		created, err := s.send(ctx, http.MethodPut, temp, body, map[string]string{"If-None-Match": "*"}, info.Size())
+		if err != nil {
+			return temp, fmt.Errorf("could not confirm temporary upload %s: %w", temp, err)
+		}
+		created.Body.Close()
+		if created.StatusCode != http.StatusCreated && created.StatusCode != http.StatusNoContent {
+			return "", davError(created.StatusCode, "temporary upload")
+		}
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			response, err := s.send(cleanup, http.MethodDelete, temp, nil, nil, 0)
+			if err == nil {
+				response.Body.Close()
+				if response.StatusCode >= 300 && response.StatusCode != http.StatusNotFound {
+					err = davError(response.StatusCode, "cleanup")
+				}
+			}
+			if err != nil {
+				staging = temp
+				operationErr = errors.Join(operationErr, fmt.Errorf("could not remove remote staging file %s: %w", temp, err))
+			}
+		}()
+	}
 	current, err := os.Lstat(source.Path)
 	if err != nil || !os.SameFile(info, current) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
 		return "", fileops.ErrSourceChanged
 	}
-	published, err := s.send(ctx, "MOVE", temp, nil, map[string]string{"Destination": s.address(destination), "Overwrite": "F"}, 0)
+	headers := map[string]string{"Destination": s.address(destination), "Overwrite": "F"}
+	if tag != "" {
+		headers["If-Match"] = tag
+	}
+	published, err := s.send(ctx, "MOVE", temp, nil, headers, 0)
 	if err != nil {
 		return "", fmt.Errorf("could not confirm WebDAV publication at %s: %w", destination, err)
 	}

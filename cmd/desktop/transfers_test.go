@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,4 +138,116 @@ func TestTransferQueue(t *testing.T) {
 	if b.ServerTransfers()[0].Error != context.Canceled.Error() {
 		t.Fatal("paused task not cancelled")
 	}
+}
+
+func TestTransferRestoreAfterExit(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("sample"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := filepath.Join(t.TempDir(), "browser.json")
+	launch := func() *Browser {
+		w, err := browser.Launch([]string{"--state", state}, [2]string{dir, dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &Browser{workspace: w}
+		b.restoreTransfers()
+		return b
+	}
+	original := launch()
+	snapshot, err := original.workspace.Navigate(0, browser.View, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := remote.Profile{Name: "test", Host: "example.test", User: "dev", Port: 22, Fingerprint: "first-key", Credential: "secret-reference"}
+	register := func(b *Browser, p remote.Profile) (string, *controlledSession) {
+		s := &controlledSession{started: make(chan string, 8), step: make(chan struct{}, 8)}
+		v, err := b.registerServer(t.Context(), b.supersedeServerStartup(), p, s, remote.Directory{Path: "/target"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.ID, s
+	}
+	id, provider := register(original, p)
+	req := transferRequest{Connection: id, Directory: "/target", Revision: snapshot.Revision, Rows: []int{0, 1, 2}}
+	if err = original.StartServerTransfers(req); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		select {
+		case <-provider.started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("did not start")
+		}
+	}
+	jobs := original.ServerTransfers()
+	if err = original.ControlServerTransfer(jobs[1].ID, "pause"); err != nil {
+		t.Fatal(err)
+	}
+	if err = original.ControlServerTransfer(jobs[2].ID, "cancel"); err != nil {
+		t.Fatal(err)
+	}
+	other := launch()
+	if len(other.ServerTransfers()) != 0 {
+		t.Fatal("duplicate claim")
+	}
+	other.closeServers()
+	original.closeServers()
+	files, _ := filepath.Glob(filepath.Join(original.workspace.TransferDirectory(), "*", "task.json"))
+	if len(files) != 2 {
+		t.Fatal("expected 2 persisted jobs", files)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil || strings.Contains(string(data), p.Credential) || strings.Contains(string(data), id) {
+			t.Fatal("session or credential in task", err)
+		}
+	}
+	b := launch()
+	defer b.closeServers()
+	if len(b.ServerTransfers()) != 2 {
+		t.Fatal("not restored", b.ServerTransfers())
+	}
+	changed := p
+	changed.Fingerprint = "different-key"
+	register(b, changed)
+	for _, j := range b.ServerTransfers() {
+		if j.Connection != "" || j.Bytes != 1 {
+			t.Fatal("wrong endpoint or offset", j)
+		}
+	}
+	p.Name = "renamed"
+	_, s := register(b, p)
+	select {
+	case name := <-s.started:
+		if name != "/target/a" {
+			t.Fatal(name)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("not resumed", b.ServerTransfers())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b"), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = b.ControlServerTransfer(jobs[1].ID, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	s.step <- struct{}{}
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+		states := map[string]string{}
+		for _, j := range b.ServerTransfers() {
+			states[j.Name] = j.State
+		}
+		if states["a"] == "done" && states["b"] == "failed" {
+			if len(launch().ServerTransfers()) != 0 {
+				t.Fatal("finished jobs reappeared")
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal(b.ServerTransfers())
 }

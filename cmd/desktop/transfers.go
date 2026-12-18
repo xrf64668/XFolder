@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,7 @@ type transferInfo struct {
 	Speed       int64  `json:"speed"`
 	Destination string `json:"destination"`
 	Recovery    string `json:"recovery"`
+	Restart     bool   `json:"restart"`
 	Error       string `json:"error"`
 }
 
@@ -52,7 +54,9 @@ type transferJob struct {
 	transferInfo
 	session   remote.FileSession
 	source    fileops.LocalItem
-	cancel    context.CancelFunc
+	store     *transferStore
+	broken    string
+	cancel    context.CancelCauseFunc
 	gate      chan struct{}
 	sampled   time.Time
 	lastBytes int64
@@ -66,7 +70,7 @@ func (j *transferJob) finished() bool {
 
 func (b *Browser) hasTransfersLocked(connection string) bool {
 	return slices.ContainsFunc(b.transfers, func(j *transferJob) bool {
-		return !j.finished() && (connection == "" || j.Connection == connection)
+		return j.Connection != "" && !j.finished() && (connection == "" || j.Connection == connection)
 	})
 }
 
@@ -77,7 +81,7 @@ func (b *Browser) ServerTransfers() []transferInfo {
 	now := time.Now()
 	for _, j := range b.transfers {
 		if elapsed := now.Sub(j.sampled); j.State == "running" && elapsed >= 300*time.Millisecond {
-			j.Speed = int64(float64(j.Bytes-j.lastBytes) / elapsed.Seconds())
+			j.Speed = int64(float64(max(0, j.Bytes-j.lastBytes)) / elapsed.Seconds())
 			j.sampled, j.lastBytes = now, j.Bytes
 		}
 		out = append(out, j.transferInfo)
@@ -149,7 +153,7 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 	if conn == nil || (req.Connection != "" && (conn.id != req.Connection || conn.path != req.Directory)) {
 		return errors.New("服务器或目标目录已变更，请重新选择")
 	}
-	if b.installing || b.restartUpdate != nil {
+	if b.closingTransfers || b.installing || b.restartUpdate != nil {
 		return errors.New("正在安装更新")
 	}
 	if req.Move && len(req.Files) > 0 && !remote.CanMove(conn.session) {
@@ -157,6 +161,15 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 	}
 	for _, j := range batch {
 		j.session, j.Connection, j.Server = conn.session, conn.id, conn.profile.Name
+		j.Restart = j.Upload && (conn.profile.Protocol == "rclone" || conn.profile.Protocol == "webdav" && j.Total <= remote.WebDAVBlockSize)
+	}
+	if single == nil {
+		if err := b.persistBatch(batch, conn.profile); err != nil {
+			for _, j := range batch {
+				j.release(true)
+			}
+			return fmt.Errorf("保存传输任务失败：%w", err)
+		}
 	}
 	b.transfers = append(b.transfers, batch...)
 	b.scheduleTransfersLocked()
@@ -164,6 +177,9 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 }
 
 func (b *Browser) scheduleTransfersLocked() {
+	if b.closingTransfers {
+		return
+	}
 	slots := maxParallelTransfers
 	for _, j := range b.transfers {
 		if j.cancel != nil && j.gate == nil {
@@ -179,24 +195,27 @@ func (b *Browser) scheduleTransfersLocked() {
 		}
 		slots--
 		j.State, j.sampled, j.lastBytes = "running", time.Now(), j.Bytes
+		j.Error = ""
 		if j.gate != nil {
 			close(j.gate)
 			j.gate = nil
 			continue
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancelCause(context.Background())
 		j.cancel = cancel
+		b.transferWorkers.Add(1)
 		go b.runTransfer(ctx, j)
 	}
 }
 
 func (b *Browser) runTransfer(ctx context.Context, j *transferJob) {
-	firstDownload := true
+	defer b.transferWorkers.Done()
+	firstSample := true
 	progress := func(n, total int64) {
 		b.mu.Lock()
-		// A resumed WebDAV download may already have a local checkpoint.
-		if firstDownload && !j.Upload && total >= 0 {
-			firstDownload = false
+		// Measure only new bytes after the provider confirms the offset.
+		if (firstSample && (total >= 0 || j.Upload)) || n < j.Bytes {
+			firstSample = false
 			j.lastBytes = n
 		}
 		j.Bytes = n
@@ -218,13 +237,44 @@ func (b *Browser) runTransfer(ctx context.Context, j *transferJob) {
 		b.mu.Unlock()
 	}
 	ctx = remote.WithTransferProgress(ctx, progress)
-	progress(0, -1)
+	if j.store != nil {
+		ctx = remote.WithCheckpoint(ctx, j.store.dir)
+	}
+	progress(j.Bytes, -1)
+	firstSample = true
 	result, err := b.copyTransfer(ctx, j, func(n int64) { progress(n, -1) })
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if j.store != nil && j.State != "cancelling" && canRetryTransfer(result, err) {
+		if j.Upload && remote.WebDAVRequiresRestart(j.store.dir) {
+			j.Restart = true
+		}
+		j.cancel(context.Canceled)
+		if remote.ConnectionLost(err) {
+			j.broken = j.Connection
+		}
+		j.cancel, j.gate, j.session = nil, nil, nil
+		j.Connection, j.Speed, j.Error = "", 0, err.Error()
+		if j.State != "paused" {
+			j.State = "waiting"
+		}
+		_ = j.save()
+		if b.closingTransfers {
+			j.release(false)
+		}
+		b.scheduleTransfersLocked()
+		return
+	}
 	j.Destination, j.Recovery = result.Destination, result.RecoveryPath
 	j.finish(err)
 	b.scheduleTransfersLocked()
+}
+
+// A failure retaining the original after publication must not replay the copy.
+func canRetryTransfer(result fileops.Result, err error) bool {
+	return err != nil && result.Destination == "" && result.RecoveryPath == "" &&
+		!errors.Is(err, fileops.ErrSourceChanged) && !errors.Is(err, os.ErrExist) &&
+		!errors.Is(err, os.ErrPermission) && !errors.Is(err, os.ErrNotExist)
 }
 
 func (b *Browser) copyTransfer(ctx context.Context, j *transferJob, progress func(int64)) (fileops.Result, error) {
@@ -239,12 +289,16 @@ func (b *Browser) copyTransfer(ctx context.Context, j *transferJob, progress fun
 		}
 		return result, err
 	}
-	location, err := remote.UploadFileWithProgress(ctx, j.session, j.source, remotePath, progress)
+	source, err := j.localSource()
+	if err != nil {
+		return fileops.Result{}, err
+	}
+	location, err := remote.UploadFileWithProgress(ctx, j.session, source, remotePath, progress)
 	result := fileops.Result{Destination: location}
 	if err != nil || !j.Move {
 		return result, err
 	}
-	stored, err := fileops.Run(ctx, fileops.Request{Action: fileops.Remove, SourceDir: filepath.Dir(j.source.Path), Name: j.Name, SourceInfo: j.source.Info})
+	stored, err := fileops.Run(ctx, fileops.Request{Action: fileops.Remove, SourceDir: filepath.Dir(source.Path), Name: j.Name, SourceInfo: source.Info})
 	result.RecoveryPath = stored.RecoveryPath
 	if stored.RecoveryPath != "" {
 		err = errors.Join(err, b.workspace.RecordRecoveries([]string{stored.RecoveryPath}))
@@ -256,6 +310,7 @@ func (b *Browser) copyTransfer(ctx context.Context, j *transferJob, progress fun
 }
 
 func (j *transferJob) finish(err error) {
+	j.release(true)
 	switch {
 	case err == nil:
 		j.State, j.Total = "done", j.Bytes
@@ -268,7 +323,7 @@ func (j *transferJob) finish(err error) {
 		j.Error = err.Error()
 	}
 	if j.cancel != nil {
-		j.cancel()
+		j.cancel(context.Canceled)
 	}
 	j.Speed, j.cancel, j.gate, j.session, j.source = 0, nil, nil, nil, fileops.LocalItem{}
 	if j.done != nil {
@@ -282,7 +337,10 @@ func (j *transferJob) stop() {
 		j.finish(context.Canceled)
 	} else {
 		j.State, j.Speed = "cancelling", 0
-		j.cancel()
+		if j.store != nil {
+			_ = os.Remove(filepath.Join(j.store.dir, "task.json"))
+		}
+		j.cancel(context.Canceled)
 	}
 }
 
@@ -305,6 +363,17 @@ func (b *Browser) ControlServerTransfer(id, action string) error {
 		if j.ID != id || j.finished() {
 			continue
 		}
+		if action == "resume" && j.session == nil && j.store != nil && !b.closingTransfers {
+			j.State = "waiting"
+			for _, conn := range b.connections {
+				if conn.id != j.broken && transferEndpoint(conn.profile) == j.store.endpoint {
+					b.attachTransfersLocked(conn)
+					return j.save()
+				}
+			}
+			_ = j.save()
+			return errors.New("请重新连接原服务器")
+		}
 		switch {
 		case action == "pause" && (j.State == "queued" || j.State == "running"):
 			j.State, j.Speed = "paused", 0
@@ -312,6 +381,7 @@ func (b *Browser) ControlServerTransfer(id, action string) error {
 			// A pause requested between chunks may not have reached the gate yet.
 			if j.cancel != nil && j.gate == nil {
 				j.State, j.sampled, j.lastBytes = "running", time.Now(), j.Bytes
+				j.Error = ""
 			} else {
 				j.State = "queued"
 			}
@@ -321,6 +391,9 @@ func (b *Browser) ControlServerTransfer(id, action string) error {
 			return errors.New("任务状态已改变")
 		}
 		b.scheduleTransfersLocked()
+		if action != "cancel" {
+			return j.save()
+		}
 		return nil
 	}
 	return errors.New("传输任务已结束")

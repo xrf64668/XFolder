@@ -72,7 +72,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   let startupError = "";
   let draft;
   let remoteSelection = [];
-  const transfers = bindServerTransfers(dialog.querySelector(".transfer-panel"), api, transfersCompleted);
+  const transfers = bindServerTransfers(dialog.querySelector(".transfer-panel"), api, transfersCompleted, reconnectTransfer);
   const serverFooter = dialog.querySelector(".server-footer");
   const workspaceStatus = document.querySelector(".workspace-status");
 
@@ -132,6 +132,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   });
   function activate(result, show = true) {
     connectionId = result.id;
+    transfers.sync();
     hasConnections = true;
     externalActions.hidden = !result.hasDraft;
     if (show) form.elements.secret.value = "";
@@ -1083,7 +1084,36 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       fillName(requested);
     });
   }
+  function reconnectTransfer(job) {
+    if (!job || running || !canLeaveDraft() || document.querySelector("dialog[open]:not(#servers)")) return;
+    call(async () => {
+      if (!dialog.open) {
+        resetClosedPanel();
+        transfers.attach(serverFooter);
+        showPage("connections");
+        dialog.showModal();
+      }
+      report("正在连接 " + job.server + "…");
+      try {
+        const view = await api().ReconnectTransferServer(job.id);
+        fillName(view.name);
+        activate(view);
+        report("");
+      } catch (error) {
+        const panel = await showConnections();
+        if (panel) {
+          const saved = panel.saved.find(item => item.profile.name === job.server);
+          fillName(saved?.profile.name || "");
+          showPage("settings");
+          if (saved && !form.querySelector(".server-password").hidden) form.elements.secret.focus();
+        }
+        throw error;
+      }
+    });
+  }
   async function start() {
+    if (!dialog.open && workspaceStatus) transfers.attach(workspaceStatus);
+    transfers.sync();
     const before = connectionChange;
     try {
       const result = await api().ConnectStartupServer();

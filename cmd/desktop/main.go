@@ -44,6 +44,8 @@ type Browser struct {
 	syncPlan         *folderSyncJob
 	remote           *serverConnection
 	transfers        []*transferJob
+	closingTransfers bool
+	transferWorkers  sync.WaitGroup
 	installing       bool
 	connections      []*serverConnection
 	remoteText       *remote.TextEdit
@@ -413,6 +415,9 @@ func run(args []string) error {
 		return err
 	}
 	app := &Browser{workspace: workspace, secondary: secondary, floatingShelf: floatingShelf}
+	if !secondary {
+		app.restoreTransfers()
+	}
 	if secondary && len(args) == 3 {
 		app.startupSelection = args[2]
 	}

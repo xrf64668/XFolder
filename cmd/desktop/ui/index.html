@@ -376,19 +376,7 @@
           <label>标题<input name="subject" maxlength="120" required autofocus placeholder="一句话概括你的反馈"></label>
           <label>详细内容<textarea name="body" maxlength="8000" rows="6" required></textarea></label>
           <label><input name="include" type="checkbox" checked>附上运行环境<span data-feedback-environment></span></label>
-          <label hidden>提交账号
-            <select name="auth">
-              <option value="cli">GitHub CLI 当前账号</option>
-              <option value="token">GitHub 个人访问令牌</option>
-            </select>
-          </label>
-          <div class="feedback-token" hidden>
-            <label>GitHub 个人访问令牌
-              <input type="password" name="token" autocomplete="off" spellcheck="false" placeholder="仅用于本次提交，不保存">
-            </label>
-            <button type="button" data-feedback-tokens>获取令牌 ↗</button>
-          </div>
-          <p>反馈将在 GitHub 公开。请移除密码、私钥和服务器地址。</p>
+          <p>无需登录。反馈将通过 Cloudflare 公开发布到 GitHub，请移除敏感信息。</p>
         </fieldset>
         <div data-feedback-result hidden>
           <strong>已提交到 GitHub</strong>

@@ -10,9 +10,9 @@
 
 ## 意见反馈
 
-在桌面端侧栏点「意见反馈」，选择「报告问题」或「功能建议」，填写标题和内容，点「提交反馈」。XFolder 会直接在 [GitHub Issues](https://github.com/xrf64668/XFolder/issues) 创建公开反馈，并显示编号。可在 GitHub 手机端跟进。
+在桌面端侧栏点「意见反馈」，选择「报告问题」或「功能建议」，填写标题和内容后提交。服务启用后，无需登录即可由 Cloudflare Worker 在 [GitHub Issues](https://github.com/xrf64668/XFolder/issues) 创建公开反馈，返回的编号可用来跟进。请移除敏感信息，可取消附上版本、系统和架构。
 
-使用已登录 github.com 的 GitHub CLI（`gh auth login`），或输入你自己的 GitHub 个人访问令牌。令牌需有权在该仓库创建 Issue，XFolder 不保存令牌。可取消附上版本、平台和架构。提交前请移除隐私信息。若网络中断，请先查看已有反馈，避免重复提交。
+维护者请按 [Cloudflare Workers 部署指南](feedback/README.md) 设置密钥并发布服务地址。
 
 ## 构建与发布
 

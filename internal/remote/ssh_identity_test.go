@@ -286,8 +286,44 @@ func TestShellAndFileTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := fileops.LocalItem{Path: src, Info: info}
-	if _, err := UploadFile(ctx, server, item, "/"+name); err != nil {
+	// Exercise a real SSH connection while a multi-packet upload is in flight.
+	large := filepath.Join(t.TempDir(), "large.bin")
+	if err := os.WriteFile(large, make([]byte, 256<<10), 0600); err != nil {
 		t.Fatal(err)
+	}
+	bigInfo, err := os.Stat(large)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer, stop := context.WithCancel(ctx)
+	defer stop()
+	var sent int64
+	_, err = UploadFileWithProgress(transfer, server, fileops.LocalItem{Path: large, Info: bigInfo}, "/cancel.bin", func(n int64) {
+		if n <= sent || n >= bigInfo.Size() {
+			t.Fatalf("invalid intermediate progress %d", n)
+		}
+		sent = n
+		if _, err := server.List(ctx, "/"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(shell, "live"); err != nil {
+			t.Fatal(err)
+		}
+		read("live")
+		stop()
+	})
+	if !errors.Is(err, context.Canceled) || sent == 0 {
+		t.Fatalf("cancel at %d: %v", sent, err)
+	}
+	if listing, err := server.List(ctx, "/"); err != nil || len(listing.Items) != 0 {
+		t.Fatalf("after cancel: %+v %v", listing, err)
+	}
+	sent = 0
+	if _, err := UploadFileWithProgress(ctx, server, item, "/"+name, func(n int64) { sent = n }); err != nil {
+		t.Fatal(err)
+	}
+	if sent != info.Size() {
+		t.Fatalf("uploaded %d of %d", sent, info.Size())
 	}
 	if _, err := UploadFile(ctx, server, item, "/"+name); err == nil {
 		t.Fatal("overwrote existing remote file")

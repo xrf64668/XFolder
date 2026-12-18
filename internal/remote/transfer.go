@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path"
@@ -70,7 +71,38 @@ func RetainRemoteFile(ctx context.Context, session FileSession, source string) (
 }
 
 func UploadFile(ctx context.Context, target FileSession, source fileops.LocalItem, destination string) (string, error) {
-	location, err := target.Upload(ctx, source, destination)
+	return UploadFileWithProgress(ctx, target, source, destination, nil)
+}
+
+type uploadReader struct {
+	ctx      context.Context
+	input    io.Reader
+	sent     int64
+	progress func(int64)
+}
+
+func uploadBody(ctx context.Context, input io.Reader, progress func(int64)) io.Reader {
+	if progress == nil {
+		return input
+	}
+	return &uploadReader{ctx: ctx, input: input, progress: progress}
+}
+func (r *uploadReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.input.Read(p)
+	if n > 0 {
+		r.sent += int64(n)
+		r.progress(r.sent)
+	}
+	return n, err
+}
+
+// UploadFileWithProgress reports bytes streamed to the provider. Only a
+// successful return confirms publication, even after the last byte is read.
+func UploadFileWithProgress(ctx context.Context, target FileSession, source fileops.LocalItem, destination string, progress func(int64)) (string, error) {
+	location, err := target.Upload(ctx, source, destination, progress)
 	if err != nil {
 		return "", err
 	}

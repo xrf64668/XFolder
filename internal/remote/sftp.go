@@ -361,8 +361,12 @@ func (s *Session) ReadPrefix(ctx context.Context, source string, limit int64) ([
 	return data, nil
 }
 
-func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destination string) (staging string, operationErr error) {
-	defer s.cancelWith(ctx)()
+func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destination string, progress func(int64)) (staging string, operationErr error) {
+	// A background upload shares this transport with browsing and Shell.
+	// Check cancellation between packets without closing the shared socket.
+	if progress == nil {
+		defer s.cancelWith(ctx)()
+	}
 	if _, err := s.client.Lstat(destination); err == nil {
 		return "", os.ErrExist
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -395,7 +399,7 @@ func (s *Session) Upload(ctx context.Context, source fileops.LocalItem, destinat
 			operationErr = errors.Join(operationErr, fmt.Errorf("could not remove remote staging file %s: %w", temp, err))
 		}
 	}()
-	size, err := io.Copy(out, file)
+	size, err := io.Copy(out, uploadBody(ctx, file, progress))
 	if err == nil {
 		if _, ok := s.client.HasExtension("fsync@openssh.com"); ok {
 			err = out.Sync()

@@ -71,12 +71,19 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   let connectionChange = 0;
   let startupError = "";
   let draft;
-  let docking = false;
+  let uploadTask;
+  let uploadSequence = 0;
+  const uploadStatus = dialog.querySelector(".upload-status");
+  const uploadName = uploadStatus.querySelector(".upload-name");
+  const uploadValue = uploadStatus.querySelector(".upload-value");
+  const meter = uploadStatus.querySelector("progress");
+  const cancelUpload = uploadStatus.querySelector("button");
+  const serverFooter = dialog.querySelector(".server-footer");
+  const workspaceStatus = document.querySelector(".workspace-status");
 
   const dock = dialog.querySelector("[data-server-dock]");
   dock.addEventListener("click", () => {
-    if (running || docking) return;
-    docking = true;
+    if (running) return;
     const docked = dialog.dataset.docked === "true";
     dialog.close();
     dialog.style.removeProperty("width");
@@ -142,7 +149,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     setActive(result.directory, result.name, show);
   }
   async function disconnect(id) {
-    if (!canLeaveDraft()) return;
+    if (!canLeaveDraft() || uploadingTo(id)) return;
     connectionChange++;
     const draftPath = await api().DisconnectServer(id);
     shell.disconnect(id);
@@ -195,7 +202,10 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     const icon = document.createElement("i");
     icon.className = "server-symbol";
     addDesktopIcon(icon, "server");
+    const heading = document.createElement("span");
+    heading.className = "server-row-name";
     const label = document.createElement("span");
+    heading.append(label);
     const endpoint = document.createElement("small");
     const host = server.host.includes(":") && !server.host.startsWith("[") ? "[" + server.host + "]" : server.host;
     const account = server.protocol === "rclone" ? server.host :
@@ -205,7 +215,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     endpoint.textContent = protocol + " · " + account;
     const folder = server.path || server.start;
     open.title = [server.name, endpoint.textContent, folder].filter(Boolean).join("\n");
-    open.append(icon, label, endpoint);
+    open.append(icon, heading, endpoint);
     if (folder) {
       const pathLabel = document.createElement("small");
       pathLabel.className = "server-row-path";
@@ -216,7 +226,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     if (server.active) {
       const current = document.createElement("strong");
       current.textContent = "当前";
-      open.append(current);
+      heading.append(current);
     }
     const editProfile = document.createElement("button");
     editProfile.type = "button";
@@ -235,27 +245,22 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       open.onclick = action.onclick = () => call(() => connectSaved(server));
       return row;
     }
-    open.onclick = () => call(async () => {
-      if (!canLeaveDraft()) return;
-      connectionChange++;
-      report("正在打开 " + server.name + "…");
-      const result = await api().SelectServer(server.id);
-      fillName(result.name);
-      activate(result);
-      report("");
-    });
+    open.onclick = () => call(() => selectServer(server));
     action.onclick = () => call(() => disconnect(server.id));
     return row;
   }
+  async function selectServer(server) {
+    if (!canLeaveDraft()) return;
+    connectionChange++;
+    report("正在打开 " + server.name + "…");
+    const result = await api().SelectServer(server.id);
+    fillName(result.name);
+    activate(result);
+    report("");
+  }
   async function showConnections() {
     const before = connectionChange;
-    const panel = await api().ServerPanel().catch(error => {
-      if (!dialog.open) {
-        showPage("settings");
-        dialog.showModal();
-      }
-      throw error;
-    });
+    const panel = await api().ServerPanel();
     if (connectionChange !== before) return;
     saved = panel.saved.map(item => item.profile);
     fillName(profiles.value || connectedName);
@@ -271,6 +276,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     connections.parentElement.hidden = !hasConnections;
     disconnected.parentElement.hidden = !disconnected.childElementCount;
     showPage(hasConnections || saved.length ? "connections" : "settings");
+    return panel;
   }
   switchServer.onclick = () => {
     if (canLeaveDraft()) call(showConnections);
@@ -307,7 +313,6 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   function setActive(view, name = connectedName, updateEditor = true) {
     browser = view;
     connectedName = view ? name : "";
-    dialog.querySelector("[data-remote-count]").textContent = (view?.items?.length ?? 0) + " 项";
     path.value = view?.path ?? "";
     selection = null;
     clearPreview();
@@ -322,11 +327,26 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     download.disabled = stash.disabled = preview.disabled = true;
     edit.hidden = !view?.textEdit;
     edit.disabled = true;
+    renderRemote(view);
+    items.scrollTop = 0;
+    if (updateEditor) showPage(view ? "files" : "settings");
+    else {
+      if (dialog.dataset.serverPage === "edit") return;
+      settings.hidden = !view || !chooser.hidden;
+      switchServer.hidden = (!hasConnections && !saved.length) || !chooser.hidden;
+      if (view && !directory.hidden) renderLocal();
+    }
+  }
+
+  function renderRemote(view) {
+    const top = items.scrollTop;
+    dialog.querySelector("[data-remote-count]").textContent = (view?.items?.length ?? 0) + " 项";
     const entries = [...(view?.items ?? [])].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
     items.replaceChildren(...entries.map(entry => {
       const {row, button} = fileRow(entry);
       button.disabled = !entry.regular && !entry.directory;
       button.draggable = entry.regular;
+      if (entry === selection) button.setAttribute("aria-pressed", "true");
       button.addEventListener("dragstart", event => {
         if (!entry.regular || running || !canLeaveDraft()) {
           event.preventDefault();
@@ -358,14 +378,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       });
       return row;
     }));
-    items.scrollTop = 0;
-    if (updateEditor) showPage(view ? "files" : "settings");
-    else {
-      if (dialog.dataset.serverPage === "edit") return;
-      settings.hidden = !view || !chooser.hidden;
-      switchServer.hidden = (!hasConnections && !saved.length) || !chooser.hidden;
-      if (view && !directory.hidden) renderLocal();
-    }
+    items.scrollTop = top;
   }
 
   function renderLocal(reset = false) {
@@ -394,7 +407,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
           local.rows = [i];
           localItems.querySelectorAll('[aria-pressed="true"]').forEach(other => other.setAttribute("aria-pressed", "false"));
           button.setAttribute("aria-pressed", "true");
-          upload.disabled = !browser?.writable;
+          upload.disabled = Boolean(uploadTask) || !browser?.writable;
         });
         button.addEventListener("dragstart", event => {
           if (running || !button.draggable || !canLeaveDraft()) return event.preventDefault();
@@ -408,7 +421,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       localItems.scrollTop = 0;
     }
     const selected = local.rows.length === 1 && snapshot.entries[local.rows[0]];
-    upload.disabled = !browser?.writable || !selected?.hasInfo || selected.directory || selected.symlink;
+    upload.disabled = Boolean(uploadTask) || !browser?.writable || !selected?.hasInfo || selected.directory || selected.symlink;
   }
 
   function goLocal(action, value) {
@@ -737,8 +750,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       if (running || dialog.dataset.serverPage === "edit") dismiss();
     }
   });
-  dialog.addEventListener("close", () => {
-    if (docking) { docking = false; return; }
+  function resetClosedPanel() {
+    if (workspaceStatus) workspaceStatus.append(uploadStatus);
     dialog.dataset.docked = document.documentElement.dataset.remoteDocked = "false";
     dock.textContent = "停靠";
     dock.title = "停靠在本地窗格旁";
@@ -747,6 +760,10 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     clearPreview();
     clearDraft();
     clearShare();
+  }
+  dialog.addEventListener("close", () => {
+    // The close event may arrive after a dock change or a quick reopen.
+    if (!dialog.open) resetClosedPanel();
   });
   form.addEventListener("submit", event => {
     event.preventDefault();
@@ -781,7 +798,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     });
   });
   reconnect.addEventListener("click", () => call(async () => {
-    if (!liveEdit || !canLeaveDraft()) return;
+    if (!liveEdit || !canLeaveDraft() || uploadingTo(liveEdit.id)) return;
     const profile = readProfile();
     const secret = form.elements.secret.value;
     const remember = !form.elements.remember.disabled && form.elements.remember.checked;
@@ -858,16 +875,98 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     setActive(await api().ListServer(previous));
   }));
   dialog.querySelector("[data-server-disconnect]").onclick = () => call(() => disconnect(connectionId));
-  async function uploadSelection(target) {
-    if (!target || !canLeaveDraft() || !browser?.writable || target.rows.length !== 1 || !target.snapshot) return;
-    const move = form.elements.moveFiles.checked;
-    report("正在上传至 " + browser.path + "…");
-    const destination = await api().UploadPaneToServer(browser.path, target.index, target.snapshot.revision, target.rows[0], move);
-    if (move) await refresh(target.index);
-    setActive(await api().ListServer(browser.path));
-    report(`已传输至 ${destination}`);
+  function uploadingTo(id) {
+    if (!uploadTask || uploadTask.connection !== id) return false;
+    report("请先完成或取消这台服务器的上传。", true);
+    return true;
   }
-  upload.addEventListener("click", () => call(() => uploadSelection(local)));
+  window.runtime.EventsOn("xfolder:server-upload", (id, name, sent, size) => {
+    const task = uploadTask;
+    if (!task || task.id !== id || sent < task.sent) return;
+    task.sent = sent;
+    task.size = size;
+    uploadName.textContent = "上传 " + name + " → " + task.server;
+    uploadName.title = uploadName.textContent + " · " + task.folder;
+    meter.max = Math.max(1, size);
+    meter.value = Math.min(sent, size);
+    uploadValue.textContent = sent >= size ? "正在确认…" :
+      Math.floor(sent / size * 100) + "% · " + formatSize(sent) + " / " + formatSize(size);
+    meter.title = uploadValue.textContent;
+  });
+  cancelUpload.onclick = async () => {
+    const task = uploadTask;
+    if (!task) {
+      uploadStatus.hidden = true;
+      return;
+    }
+    cancelUpload.disabled = true;
+    cancelUpload.textContent = "取消中…";
+    try {
+      if (!await api().CancelServerUpload(task.id) && uploadTask === task) {
+        cancelUpload.disabled = false;
+        cancelUpload.textContent = "取消上传";
+      }
+    } catch (error) {
+      if (uploadTask !== task) return;
+      cancelUpload.disabled = false;
+      cancelUpload.textContent = "取消上传";
+      report(String(error), true);
+    }
+  };
+  function uploadSelection(target) {
+    if (!target || !canLeaveDraft() || !browser?.writable || target.rows.length !== 1 || !target.snapshot) return;
+    if (uploadTask) return report("已有文件正在上传。", true);
+    const row = target.rows[0];
+    const entry = target.snapshot.entries?.[row];
+    const task = { id: String(++uploadSequence), connection: connectionId, server: connectedName,
+      folder: browser.path, sent: 0, size: entry?.size };
+    uploadTask = task;
+    upload.disabled = true;
+    report("");
+    uploadStatus.hidden = meter.hidden = uploadValue.hidden = false;
+    uploadStatus.classList.remove("error");
+    uploadName.title = uploadName.textContent = "上传 " + (entry?.name ?? "文件") + " → " + task.server;
+    uploadValue.textContent = "准备中…";
+    meter.removeAttribute("value");
+    cancelUpload.textContent = "取消上传";
+    cancelUpload.disabled = false;
+    // Leave the foreground call immediately, including when invoked by a drop.
+    runUpload(task, target.index, target.snapshot.revision, row, form.elements.moveFiles.checked);
+  }
+  async function runUpload(task, index, revision, row, move) {
+    let destination;
+    try {
+      destination = await api().UploadServerFile(task.id, task.connection, task.folder, index, revision, row, move);
+      uploadName.textContent = "已上传至 " + task.server + " · " + destination;
+    } catch (error) {
+      const message = String(error?.message ?? error);
+      const cancelled = message === "context canceled";
+      uploadStatus.classList.toggle("error", !cancelled);
+      uploadName.textContent = cancelled ? "已取消上传" : "上传失败 · " + task.server + " · " + message;
+    } finally {
+      uploadTask = null;
+      meter.hidden = uploadValue.hidden = true;
+      uploadName.title = uploadName.textContent;
+      cancelUpload.disabled = false;
+      cancelUpload.textContent = "关闭提示";
+      if (dialog.open && !directory.hidden) renderLocal();
+    }
+    if (!destination) return;
+    // Don't navigate back, replace a draft, or overwrite a newer selection.
+    if (connectionId === task.connection && browser?.path === task.folder && dialog.open && !directory.hidden) {
+      const name = destination.slice(destination.lastIndexOf("/") + 1);
+      browser.items ??= [];
+      if (task.size != null && !browser.items.some(item => item.name === name)) {
+        browser.items.push({name, regular: true, size: task.size});
+        renderRemote(browser);
+      }
+    }
+    if (move && active().index === index && active().snapshot?.revision === revision) {
+      await refresh(index);
+      if (dialog.open && !directory.hidden) renderLocal();
+    }
+  }
+  upload.addEventListener("click", () => { if (!running) uploadSelection(local); });
   dialog.querySelector("[data-rclone-configure]").addEventListener("click", () => call(async () => {
     await api().OpenRcloneConfiguration(form.elements.rcloneConfig.value.trim(), form.elements.program.value.trim());
   }));
@@ -957,25 +1056,30 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   }
   copy.addEventListener("click", () => call(() => transferToServer(selection)));
   function open(requested) {
-    if (running || docking || document.querySelector("dialog[open]:not(#servers)") || !canLeaveDraft()) return;
+    if (running || document.querySelector("dialog[open]:not(#servers)") || !canLeaveDraft()) return;
     const shortcut = typeof requested === "string";
     local = null;
     form.elements.moveFiles.checked = false;
     call(async () => {
-      if (!shortcut) {
-        await showConnections();
-        if (!dialog.open) dialog.showModal();
-        if (startupError) report(startupError, true);
+      // Show the window before loading so a slow or failed request is visible.
+      if (!dialog.open && dialog.dataset.docked === "true") resetClosedPanel();
+      showPage("connections");
+      serverFooter.prepend(uploadStatus);
+      if (!dialog.open) dialog.showModal();
+      report("正在读取服务器列表…");
+      const panel = await showConnections();
+      report(startupError, Boolean(startupError));
+      if (!shortcut || !panel) return;
+      const record = panel.saved.find(item => item.profile.name === requested);
+      if (record?.connected) {
+        const matches = panel.connected.filter(item => item.name === requested);
+        if (matches.length === 1) return selectServer(matches[0]);
         return;
       }
       showPage("settings");
-      if (!dialog.open) dialog.showModal();
-      saved = await api().ServerProfiles("list", "", {});
-      switchServer.hidden = !hasConnections && !saved.length;
-      const profile = saved.find(item => item.name === requested);
+      const profile = record?.profile;
       if (profile?.onDemand) return connectSaved(profile);
       fillName(requested);
-      if (startupError) report(startupError, true);
     });
   }
   async function start() {

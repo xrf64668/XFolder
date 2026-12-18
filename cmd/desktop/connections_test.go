@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"xfolder/internal/browser"
+	"xfolder/internal/fileops"
 	"xfolder/internal/remote"
 )
 
@@ -282,5 +284,75 @@ func TestSaveAndReconnectServer(t *testing.T) {
 	}
 	if _, err := b.SaveAndReconnectServer(edit, next, false, ""); err == nil {
 		t.Fatal("reused stale edit")
+	}
+}
+
+type pausedUpload struct {
+	testFileSession
+	started chan string
+}
+
+func (s *pausedUpload) Upload(ctx context.Context, item fileops.LocalItem, destination string, progress func(int64)) (string, error) {
+	progress(1)
+	s.started <- destination
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestBackgroundUploadDoesNotOwnForeground(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "example.txt")
+	if err := os.WriteFile(file, []byte("example"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w, err := browser.Launch([]string{"--state", filepath.Join(t.TempDir(), "state.json")}, [2]string{dir, dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := w.Navigate(0, browser.View, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Browser{workspace: w}
+	defer b.closeServers()
+	other := openTestServer(t, b, new(testFileSession), "other")
+	session := &pausedUpload{started: make(chan string, 1)}
+	v, err := b.registerServer(t.Context(), b.supersedeServerStartup(), remote.Profile{Name: "original"}, session, remote.Directory{Path: "/target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.UploadServerFile("stale", other, "/target", 0, snapshot.Revision, 0, true); err == nil {
+		t.Fatal("stale destination")
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.UploadServerFile("task", v.ID, "/target", 0, snapshot.Revision, 0, true)
+		done <- err
+	}()
+	select {
+	case path := <-session.started:
+		if path != "/target/example.txt" {
+			t.Fatal(path)
+		}
+	case err := <-done:
+		t.Fatalf("upload failed to start: %v", err)
+	}
+	if b.CancelOperation() || b.CancelServerUpload("wrong") {
+		t.Fatal("cancel crossed tasks")
+	}
+	if _, err := b.ListServer("/another"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SelectServer(other); err != nil {
+		t.Fatal(err)
+	}
+	if !b.CancelServerUpload("task") || !errors.Is(<-done, context.Canceled) {
+		t.Fatal("upload not cancelled")
+	}
+	if b.CancelServerUpload("task") || session.closed != 0 || b.remote.id != other {
+		t.Fatal("wrong active connection")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("cancelled move lost original", err)
 	}
 }

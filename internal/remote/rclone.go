@@ -187,7 +187,7 @@ func (s *rcloneSession) ReadPrefix(ctx context.Context, source string, limit int
 	return data, nil
 }
 
-func (s *rcloneSession) Upload(ctx context.Context, source fileops.LocalItem, destination string) (string, error) {
+func (s *rcloneSession) Upload(ctx context.Context, source fileops.LocalItem, destination string, progress func(int64)) (string, error) {
 	if !path.IsAbs(destination) || strings.ContainsAny(destination, "\\\x00") {
 		return "", errors.New("invalid remote upload path")
 	}
@@ -214,7 +214,7 @@ func (s *rcloneSession) Upload(ctx context.Context, source fileops.LocalItem, de
 	name := strings.TrimSuffix(base, ext) + "-" + strings.ToLower(rand.Text()) + ext
 	location := path.Join(path.Dir(destination), name)
 	cmd := s.command(ctx, "rcat", []string{"--size", strconv.FormatInt(opened.Size(), 10)}, location)
-	cmd.Stdin = io.LimitReader(input, opened.Size())
+	cmd.Stdin = uploadBody(ctx, io.LimitReader(input, opened.Size()), progress)
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("could not confirm the upload at %s: %w", location, err)
 	}

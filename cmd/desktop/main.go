@@ -43,6 +43,8 @@ type Browser struct {
 	restartUpdate    func() error
 	syncPlan         *folderSyncJob
 	remote           *serverConnection
+	upload           *serverUpload
+	installing       bool
 	connections      []*serverConnection
 	remoteText       *remote.TextEdit
 	remoteTextToken  string

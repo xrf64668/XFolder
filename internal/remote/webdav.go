@@ -25,7 +25,7 @@ type FileSession interface {
 	List(context.Context, string) (Directory, error)
 	ReadPrefix(context.Context, string, int64) ([]byte, error)
 	Download(context.Context, string, string) (fileops.Result, error)
-	Upload(context.Context, fileops.LocalItem, string) (string, error)
+	Upload(context.Context, fileops.LocalItem, string, func(int64)) (string, error)
 	Close() error
 }
 
@@ -327,7 +327,7 @@ func (s *webdavSession) Download(ctx context.Context, source, target string) (fi
 	})
 }
 
-func (s *webdavSession) Upload(ctx context.Context, source fileops.LocalItem, destination string) (staging string, operationErr error) {
+func (s *webdavSession) Upload(ctx context.Context, source fileops.LocalItem, destination string, progress func(int64)) (staging string, operationErr error) {
 	input, err := os.Open(source.Path)
 	if err != nil {
 		return "", err
@@ -341,7 +341,7 @@ func (s *webdavSession) Upload(ctx context.Context, source fileops.LocalItem, de
 		return "", fileops.ErrSourceChanged
 	}
 	temp := path.Join(path.Dir(destination), ".xfolder-upload-"+rand.Text())
-	body := io.Reader(input)
+	body := uploadBody(ctx, input, progress)
 	if info.Size() == 0 {
 		body = nil
 	}

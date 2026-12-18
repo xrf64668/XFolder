@@ -90,16 +90,25 @@ func (b *Browser) InstallUpdate(version string) error {
 	if err != nil {
 		return errors.New("请等当前文件操作完成后再安装更新。")
 	}
+	b.mu.Lock()
+	if b.upload != nil {
+		b.mu.Unlock()
+		finish()
+		return errors.New("请等上传完成后再安装更新。")
+	}
+	b.installing = true
+	b.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	report := func(progress releaseProgress) {
 		wailsruntime.EventsEmit(b.ctx, "xfolder:update-progress", progress)
 	}
 	restart, err := installDesktopUpdate(ctx, b.ApplicationVersion(), update, report)
+	b.mu.Lock()
+	b.installing = false
 	if err == nil {
-		b.mu.Lock()
 		b.restartUpdate = restart
-		b.mu.Unlock()
 	}
+	b.mu.Unlock()
 	cancel()
 	finish()
 	if err != nil {

@@ -38,7 +38,7 @@ function macApplicationMenu(register, showKeys = false) {
   const index = activePane;
   const pane = panes[index];
   const { snapshot, rows, busy, searching, previewSelection } = pane.getState();
-  const modal = Boolean(document.querySelector("dialog[open]"));
+  const modal = Boolean(document.querySelector("dialog[open]:not(#servers[data-docked='true'])"));
   const typing = document.activeElement?.matches("input, textarea, select, [contenteditable]");
   const notReady = !snapshot || layoutBusy || busy || paneNavigationBusy();
   const unavailable = notReady || Boolean(snapshot?.missingPath);

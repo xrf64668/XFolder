@@ -2635,7 +2635,7 @@ function desktopActions() {
 }
 
 async function runDesktopAction(id) {
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open]:not(#servers[data-docked='true'])")) return;
   const action = desktopActions().get(id);
   if (!action || action.disabled) return;
   try { await action.run(); }

@@ -40,7 +40,6 @@ type BrowsePreferences struct {
 	HideVolumes           bool   `json:"hideVolumes"`
 	HideSidebarBookmarks  bool   `json:"hideSidebarBookmarks"`
 	HideSidebarWorkspaces bool   `json:"hideSidebarWorkspaces"`
-	HideSidebarShelf      bool   `json:"hideSidebarShelf"`
 	HideSidebarRename     bool   `json:"hideSidebarRename,omitempty"`
 	HideSidebarStart      bool   `json:"hideSidebarStart,omitempty"`
 	HideSidebarServers    bool   `json:"hideSidebarServers,omitempty"`

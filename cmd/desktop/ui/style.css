@@ -1113,24 +1113,6 @@ button:disabled .transfer-arrow { color: inherit; }
 .spotlight-window { display: block; background: var(--dialog-material); }
 #spotlight, #spotlight > .dialog-frame { height: 100%; }
 #spotlight .spotlight-results { max-height: none; margin: 0; }
-.shelf-items, .shelf-rename-fields { max-height: 34vh; overflow: auto; padding: .125rem; }
-.shelf-items { list-style: none; }
-:root[data-shelf-window="true"] body > :is(.topbar, #workspace-tabs, .workspace, #state-warning) { display: none; }
-:root[data-shelf-window="true"] #shelf {
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-}
-:root[data-shelf-window="true"] #shelf::backdrop { background: var(--canvas); }
-:root[data-shelf-window="true"] #shelf[data-drop-active] { box-shadow: inset 0 0 0 2px var(--accent); }
-.shelf-items label { overflow-wrap: anywhere; }
-.shelf-items small, .shelf-target { color: var(--secondary); overflow-wrap: anywhere; }
-:is(#shelf-sidebar, #shelf-drag-target, [data-mirror="shelf"])[data-drop-active] { outline: 1px solid var(--accent); }
 .display-path { color: var(--secondary); overflow-wrap: anywhere; }
 .folder-display-button { padding: .05rem .3rem; border: 0; background: transparent; color: var(--secondary); font: inherit; white-space: nowrap; }
 .folder-display-button:hover { background: var(--hover); }
@@ -1197,7 +1179,7 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
   border-radius: .85rem;
   container-type: inline-size;
 }
-:root[data-platform="darwin"]:not([data-shelf-window="true"]) .desktop-dialog,
+:root[data-platform="darwin"] .desktop-dialog,
 :root[data-platform="darwin"] #servers:not([data-docked="true"]) {
   --dialog-top-gap: 3rem;
   inset-block: var(--dialog-top-gap) .75rem;
@@ -1209,7 +1191,7 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
   max-height: calc(100vh - var(--dialog-top-gap, .75rem) - .75rem - 2px);
   min-width: 0;
 }
-#spotlight > .dialog-frame, :root[data-shelf-window="true"] #shelf .dialog-frame { height: 100%; max-height: none; }
+#spotlight > .dialog-frame { height: 100%; max-height: none; }
 .dialog-heading, .dialog-body, .dialog-footer { min-width: 0; padding-inline: var(--dialog-padding); }
 .dialog-heading { padding-block: .75rem; border-bottom: 1px solid var(--line); }
 .dialog-heading :is(h1, h2) { margin: 0; font-size: 1rem; font-weight: 690; line-height: 1.3; }
@@ -1478,14 +1460,7 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 .dialog-body .library-list button:not(.library-item) { min-height: 1.625rem; }
 .dialog-body .library-item { overflow-wrap: anywhere; }
 .dialog-body .quick-launch-items { max-height: min(10rem, 24vh); }
-.dialog-body .shelf-items label:has(> input) {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: .15rem .5rem;
-  padding: .3rem 0;
-}
-.dialog-body .shelf-items label input { grid-row: span 2; }
-:is(#file-colors, #browse-settings, #batch-rename, #folder-diff, #shelf) { --dialog-width: 42rem; }
+:is(#file-colors, #browse-settings, #batch-rename, #folder-diff) { --dialog-width: 42rem; }
 :is(#command-settings, #quick-launch, #archive-settings, #file-archive, #release-updates) { --dialog-width: 37rem; }
 #file-operation { --dialog-width: 29rem; }
 @container (max-width: 24rem) {
@@ -2041,7 +2016,7 @@ body > .workspace { grid-row: 3; }
 .bookmark-path { color: var(--secondary); overflow-wrap: anywhere; }
 
 
-.hide-shelf-group :is(#shelf-sidebar, [data-mirror="shelf"]), .hide-workspaces-group :is(#sidebar-workspaces, [data-mirror="workspaces"]),
+.hide-workspaces-group :is(#sidebar-workspaces, [data-mirror="workspaces"]),
 .hide-rename-group :is(#sidebar-rename, [data-mirror="rename"]),
 .hide-start-group .sidebar-start, .hide-servers-group .sidebar-servers,
 .hide-bookmarks-group :is(#sidebar-bookmarks, #right-bookmarks), .hide-volumes-group :is(#volume-locations, [data-mirror="volumes"]),
@@ -2070,14 +2045,13 @@ body > .workspace { grid-row: 3; }
 }
 
 
-#shelf-drag-target { position: fixed; z-index: 15; bottom: 1.5rem; right: 1.5rem; padding: 1rem 1.25rem; border: 1px solid var(--strong-line); border-radius: .75rem; background: var(--dialog-material); box-shadow: var(--dialog-shadow); color: var(--ink); }
 
 .entry-icon.custom-entry-icon { object-fit: contain; border: 0; background: none; color: inherit; }
 
 .spotlight-results img { width: 3rem; height: 3rem; object-fit: contain; border-radius: .25rem; background: var(--material); }
 .spotlight-results[data-thumbnail="medium"] img { width: 4.5rem; height: 4.5rem; }
 
-.shelf-digests { max-height: 28vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; }
+.server-preview { max-height: 28vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; }
 
 .chrome-icon {
   flex: none;
@@ -2318,8 +2292,6 @@ body > .workspace { grid-row: 3; }
 .listing .entry :is(.size-column, .modified-column) { font-variant-numeric: tabular-nums; }
 .listing[data-view="icons"] .entries { gap: .5rem; padding: .625rem; }
 .listing[data-view="icons"] .entry { border: 1px solid var(--line); border-radius: .25rem; }
-#shelf[open]:not([data-floating]) { margin: auto auto .5rem; border-top: 2px solid var(--accent); }
-:root[data-shelf-window="true"] #shelf[open] { width: auto; margin: 0; border-top: 0; }
 @media (max-width: 52rem) {
   .chrome-top-actions { gap: .125rem; }
   .chrome-search { min-width: 0; }

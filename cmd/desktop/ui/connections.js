@@ -5,7 +5,7 @@ function serverProfileLabel(profile) {
   return icon ? `${icon} ${profile.name}` : profile.name;
 }
 
-function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, profilesChanged, localPaneDrop, draggedLocalEntry, editorApplication }) {
+function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, localPaneDrop, draggedLocalEntry, editorApplication }) {
   const form = dialog.querySelector("form");
   const profiles = form.elements.profile;
   const fingerprint = form.elements.fingerprint;
@@ -22,7 +22,6 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   const reconnect = dialog.querySelector("[data-server-reconnect]");
   const upload = dialog.querySelector("[data-server-upload]");
   const download = dialog.querySelector("[data-server-download]");
-  const stash = dialog.querySelector("[data-server-shelf]");
   const preview = dialog.querySelector("[data-server-preview]");
   const previewClear = dialog.querySelector("[data-server-preview-clear]");
   const previewText = dialog.querySelector(".server-preview");
@@ -322,7 +321,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     externalOpen.disabled = true;
     upload.textContent = view?.uniqueUpload ? "上传副本 →" : "上传 →";
     upload.title = view && !view.writable ? "此服务器不支持安全上传" : "上传本地所选文件或文件夹";
-    download.disabled = stash.disabled = preview.disabled = true;
+    download.disabled = preview.disabled = true;
     edit.hidden = !view?.textEdit;
     edit.disabled = true;
     renderRemote(view);
@@ -392,7 +391,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     clearShare();
     download.disabled = !entries.length || !local;
     download.textContent = "← 下载" + (entries.length > 1 ? " (" + entries.length + ")" : "");
-    stash.disabled = preview.disabled = edit.disabled = moveButton.disabled = externalOpen.disabled = !selection;
+    preview.disabled = edit.disabled = moveButton.disabled = externalOpen.disabled = !selection;
     updateCopyControls();
   }
 
@@ -1006,12 +1005,6 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     await api().MountNetworkShare(form.elements.shareURL.value.trim());
     document.querySelector("#refresh-locations").click();
     report("系统已收到挂载请求，授权完成后可从侧栏打开");
-  }));
-  stash.addEventListener("click", () => call(async () => {
-    if (!selection || !browser) return;
-    await api().AddRemoteToShelf(browser.path, selection.name);
-    await shelfChanged();
-    report("已缓存到暂存架");
   }));
   previewClear.addEventListener("click", clearPreview);
   preview.addEventListener("click", () => call(async () => {

@@ -545,8 +545,9 @@ void xfolderDesktopLayer(int enabled, const char *folder, int icons, int clickTo
 @implementation XFolderTouchBarTarget
 - (NSTouchBarItem *)touchBar:(NSTouchBar *)bar makeItemForIdentifier:(NSTouchBarItemIdentifier)identifier {
     NSCustomTouchBarItem *item = [[[NSCustomTouchBarItem alloc] initWithIdentifier:identifier] autorelease];
-    NSDictionary *names = @{@"workspaces":@"工作区", @"search":@"搜索", @"shelf":@"暂存架"};
-    NSDictionary *codes = @{@"workspaces":@(-1), @"search":@(-2), @"shelf":@(-3)};
+    NSDictionary *names = @{@"workspaces":@"工作区", @"search":@"搜索"};
+    NSDictionary *codes = @{@"workspaces":@(-1), @"search":@(-2)};
+    if (!names[identifier]) return nil;
     NSButton *button = [NSButton buttonWithTitle:names[identifier] target:self action:@selector(runTouchItem:)];
     button.tag = [codes[identifier] integerValue];
     item.view = button;
@@ -565,8 +566,8 @@ void xfolderTouchBar(int enabled, int customize) {
             target = [[XFolderTouchBarTarget alloc] init];
             bar.delegate = target;
             bar.customizationIdentifier = @"dev.xfolder.touchbar";
-            bar.defaultItemIdentifiers = @[@"workspaces", @"search", @"shelf"];
-            bar.customizationAllowedItemIdentifiers = @[@"workspaces", @"search", @"shelf",
+            bar.defaultItemIdentifiers = @[@"workspaces", @"search"];
+            bar.customizationAllowedItemIdentifiers = @[@"workspaces", @"search",
                 NSTouchBarItemIdentifierFlexibleSpace, NSTouchBarItemIdentifierFixedSpaceSmall];
         }
         for (NSWindow *window in NSApp.windows) {

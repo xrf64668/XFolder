@@ -30,7 +30,27 @@ func (w *Workspace) CommandPreferences() (CommandPreferences, error) {
 	if state.Commands == nil {
 		return CommandPreferences{}, err
 	}
-	return *state.Commands, err
+	// Older versions allowed these commands in custom menus and global hotkeys.
+	// Don't let a retired command prevent registering the remaining shortcuts.
+	prefs := state.Commands
+	retired := func(id string) bool { return id == "shelf" || id == "floating-shelf" }
+	remove := func(slot CommandGroup) bool { return retired(slot.Command) }
+	if len(prefs.Toolbar) > 0 {
+		prefs.Toolbar = slices.DeleteFunc(prefs.Toolbar, remove)
+		if len(prefs.Toolbar) == 0 {
+			prefs.HideDefaultToolbar = false
+		}
+	}
+	if len(prefs.Menu) > 0 {
+		prefs.Menu = slices.DeleteFunc(prefs.Menu, remove)
+		if len(prefs.Menu) == 0 {
+			prefs.HideDefaultMenu = false
+		}
+	}
+	prefs.Global = slices.DeleteFunc(prefs.Global, retired)
+	delete(prefs.Shortcuts, "shelf")
+	delete(prefs.Shortcuts, "floating-shelf")
+	return *prefs, err
 }
 
 func (w *Workspace) SaveCommandPreferences(prefs CommandPreferences) error {

@@ -8,7 +8,7 @@ function scheduleMacApplicationMenu() {
   macApplicationMenuQueued = true;
   queueMicrotask(() => {
     macApplicationMenuQueued = false;
-    if (!commandSettings || document.documentElement.dataset.shelfWindow === "true") return;
+    if (!commandSettings) return;
     const groups = macApplicationMenu(() => {}, true);
     const signature = JSON.stringify(groups);
     if (signature === macApplicationMenuSignature) return;
@@ -215,8 +215,6 @@ function macApplicationMenu(register, showKeys = false) {
       command("sync", "比较文件夹…", "folder.badge.gearshape"),
       commandGroup("同步预置", "sync:"),
       separator,
-      command("shelf", "暂存架", "tray"),
-      command("floating-shelf", "独立暂存架", "tray.full"),
       command("recovery", "文件恢复记录…", "clock.arrow.circlepath"),
       command("colors", "文件着色规则…", "paintpalette"),
       separator,

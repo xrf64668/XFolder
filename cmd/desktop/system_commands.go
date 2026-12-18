@@ -41,13 +41,11 @@ func hotKeyBindings(prefs browser.CommandPreferences) ([]systemBinding, error) {
 			choices = []string{defaultModifiers + "KeyW"}
 		} else if id == "launch" && !custom {
 			choices = []string{defaultModifiers + "KeyG"}
-		} else if id == "shelf" && !custom {
-			choices = []string{defaultModifiers + "KeyS"}
 		}
 		if (id == "file-panel" || id == "desktop-toggle") && runtime.GOOS != "darwin" {
 			continue
 		}
-		if id != "workspaces" && id != "launch" && id != "shelf" && id != "file-panel" && id != "desktop-toggle" && !strings.HasPrefix(id, "launch:") {
+		if id != "workspaces" && id != "launch" && id != "file-panel" && id != "desktop-toggle" && !strings.HasPrefix(id, "launch:") {
 			return nil, fmt.Errorf("global shortcut is unavailable for %s", id)
 		}
 		for _, choice := range choices {
@@ -68,7 +66,7 @@ func runNativeCommand(number int) {
 		return
 	}
 	if number < 0 {
-		commands := map[int]string{-1: "workspaces", -2: "search", -3: "shelf"}
+		commands := map[int]string{-1: "workspaces", -2: "search"}
 		if id := commands[number]; id != "" {
 			wailsruntime.EventsEmit(app.ctx, "xfolder:system-command", id)
 		}

@@ -1051,7 +1051,7 @@ commands.addEventListener("click", event => {
   if (button && !button.disabled) openOperation(activePane, button.dataset.operation);
 });
 
-function openOperation(index, action, { drop, dragged, paths = [], shelfPaths = false, templateName = "", folderRow = null, targetPane } = {}) {
+function openOperation(index, action, { drop, dragged, paths = [], templateName = "", folderRow = null, targetPane } = {}) {
   const source = panes[index].getState();
   const transfer = action === "copy" || action === "move";
   const targets = drop ? [drop.pane] : transfer ? transferTargets(index).filter(target => targetPane === undefined || target === targetPane) : [];
@@ -1077,10 +1077,9 @@ function openOperation(index, action, { drop, dragged, paths = [], shelfPaths = 
   }
   const multiple = transfer || action === "remove" || action === "trash";
   operation = { action, pane: index, sourceRevision: source.snapshot.revision, targetRevision: target?.snapshot.revision ?? 0,
-    row, folderRow, rows: multiple && !paths.length ? rows : [], parts, name: "", drop,
-    paths: shelfPaths ? [] : paths, shelf: shelfPaths ? paths : [] };
+    row, folderRow, rows: multiple && !paths.length ? rows : [], parts, name: "", drop, paths };
   const needsName = action === "mkdir" || action === "rename" || action === "create";
-  dialog.querySelector("h2").textContent = shelfPaths ? "暂存架传输" : drop ? "拖放文件" : operationLabels[action][0];
+  dialog.querySelector("h2").textContent = drop ? "拖放文件" : operationLabels[action][0];
   operationItem.textContent = paths.length ? paths.map(folderName).join("\n")
     : parts.length ? entry.name : rows.map(i => source.snapshot.entries[i].name).join("\n");
   operationItem.hidden = action === "mkdir" || action === "create";
@@ -1208,8 +1207,7 @@ operationForm.addEventListener("submit", async event => {
     let message = result.code === "conflict" ? "目标已存在，操作未覆盖任何项目。"
       : result.code === "cancelled" ? "操作已取消。"
       : result.error || operationLabels[request.action][1];
-    if (request.shelf.length) shelf.refresh();
-    const total = Math.max(request.paths.length, request.rows.length, request.shelf.length);
+    const total = Math.max(request.paths.length, request.rows.length);
     if (total > 1) message += ` 已完成 ${result.completed} / ${total} 项。`;
     const refreshError = result.refreshError[request.pane];
     panes[request.pane].status([message, refreshError && `刷新失败：${refreshError}`].filter(Boolean).join(" "), failed || Boolean(refreshError));
@@ -1784,7 +1782,6 @@ const { open: openServers, start: startServer } = bindServers(document.querySele
     if (pane?.getState().snapshot?.path === folder) return pane.navigate("refresh");
   },
   navigateLocal: (index, action, value) => panes[index].navigate(action, value),
-  shelfChanged: () => shelf.refresh(),
   profilesChanged: renderSidebarServers,
   editorApplication: () => browsePreferences.editorApplication ?? "",
   draggedLocalEntry: () => draggedEntry,
@@ -1864,7 +1861,6 @@ function applyBrowsePreferences() {
   workspace.classList.toggle("mono-sidebar", Boolean(browsePreferences.sidebarMonochrome));
   workspace.classList.toggle("auto-hide-unmount", Boolean(browsePreferences.autoHideUnmount));
   document.documentElement.dataset.windowsKeys = String(windowsKeys());
-  workspace.classList.toggle("hide-shelf-group", Boolean(browsePreferences.hideSidebarShelf));
   workspace.classList.toggle("hide-workspaces-group", Boolean(browsePreferences.hideSidebarWorkspaces));
   workspace.classList.toggle("hide-bookmarks-group", Boolean(browsePreferences.hideSidebarBookmarks));
   workspace.classList.toggle("hide-rename-group", Boolean(browsePreferences.hideSidebarRename));
@@ -2020,7 +2016,6 @@ addressForm.addEventListener("submit", async event => {
 
 window.go.main.Browser.Library("list", 0, "").then(async view => {
   applyLibraryView(view);
-  shelf.refresh();
   const initial = activePane;
   const found = await window.go.main.Browser.StartupSelection(initial);
   if (found.pane?.path) panes[initial].reveal(found);
@@ -2082,7 +2077,6 @@ function expandedContextActions(index, selection) {
     { label: "重命名", run: () => openOperation(index, "rename") },
     ...(systemTrashAvailable ? [{ label: operationLabels.trash[0] + "…", run: withRow(() => openOperation(index, "trash")) }] : []),
     { label: "移至恢复区…", run: withRow(() => openOperation(index, "remove")) },
-    { label: "加入暂存架", run: () => addToShelf({ pane: index, revision: snapshot.revision, parts }) },
     { label: "拷贝路径", run: () => window.runtime.ClipboardSetText(pathname).catch(error => pane.status(String(error), true)) },
     { label: "定位到所在文件夹", run: withRow() },
   ];
@@ -2176,7 +2170,6 @@ const panePositions = bindPanePositions(paneGrid, {
         ...(canRenameSelection(pane.getState()) ? renamePresets.map(item => ({
           label: `快速重命名 · ${item.name}`, run: () => openRenamePreset(index, item.name),
         })) : []),
-        { label: "加入暂存架", disabled: Boolean(snapshot.missingPath), run: () => addToShelf({ pane: index, revision: snapshot.revision, rows }) },
         { label: "文件哈希…", disabled: !rows.length || rows.length > 2 || rows.some(i => snapshot.entries[i].directory || snapshot.entries[i].symlink), run: () => openHashes(index, snapshot.revision, rows) },
         { label: "创建 ZIP／7Z…", disabled: Boolean(snapshot.missingPath) || rows.some(i => snapshot.entries[i].symlink), run: () => openArchive(index, snapshot, rows, false) },
       ] : [
@@ -2239,31 +2232,6 @@ function dropDestination(node, source) {
   return null;
 }
 
-const floatingShelf = document.querySelector("#shelf-drag-target");
-const shelfDropSelector = "#shelf-sidebar, [data-mirror='shelf'], #shelf-drag-target, #shelf[open]";
-function shelfDropTarget(node) {
-  return node?.closest(shelfDropSelector)
-    ?? (document.documentElement.dataset.shelfWindow === "true" ? document.querySelector("#shelf[open]") : null);
-}
-let dragMotion;
-function detectShelfShake(event) {
-  if (!floatingShelf.hidden) return;
-  if (!dragMotion || event.timeStamp - dragMotion.time > 700) {
-    dragMotion = { x: event.clientX, time: event.timeStamp, direction: 0, turns: 0 };
-    return;
-  }
-  const delta = event.clientX - dragMotion.x;
-  if (Math.abs(delta) < 32) return;
-  const direction = Math.sign(delta);
-  dragMotion.x = event.clientX;
-  if (dragMotion.direction && direction !== dragMotion.direction) dragMotion.turns++;
-  dragMotion.direction = direction;
-  if (dragMotion.turns >= 2) floatingShelf.hidden = false;
-}
-function dismissFloatingShelf() {
-  dragMotion = undefined;
-  floatingShelf.hidden = true;
-}
 let dropIndicator;
 function showDropIndicator(next) {
   if (dropIndicator === next) return;
@@ -2274,15 +2242,10 @@ function showDropIndicator(next) {
 
 function finishFileDrag() {
   draggedEntry = undefined;
-  dismissFloatingShelf();
   showDropIndicator(null);
 }
 
 function handleLocalFileDrop(targetNode, source, move) {
-  if (shelfDropTarget(targetNode)) {
-    addToShelf(source);
-    return;
-  }
   const target = dropDestination(targetNode, source);
   if (!target) return;
   if (target.path) {
@@ -2300,14 +2263,6 @@ document.addEventListener("dragover", event => {
     (document.documentElement.dataset.platform === "linux" && types.includes("text/uri-list"));
   if (!source && !externalFiles) return;
   if (source?.native) source.move = event.shiftKey;
-  detectShelfShake(event);
-  const shelfTarget = shelfDropTarget(event.target);
-  if (shelfTarget) {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-    showDropIndicator(shelfTarget);
-    return;
-  }
   const target = dropDestination(event.target, source);
   showDropIndicator(target?.control);
   if (!target) return;
@@ -2322,7 +2277,6 @@ document.addEventListener("dragend", () => {
 });
 window.runtime.EventsOn("xfolder:file-drag-ended", sequence => {
   if (draggedEntry?.sequence !== sequence) return;
-  dismissFloatingShelf();
   showDropIndicator(null);
   setTimeout(() => { if (draggedEntry?.sequence === sequence) finishFileDrag(); }, 700);
 });
@@ -2331,7 +2285,6 @@ document.addEventListener("drop", event => {
   event.preventDefault();
   if (!draggedEntry || !event.dataTransfer.types.includes("application/x-xfolder-entry")) return;
   handleLocalFileDrop(event.target, draggedEntry, event.shiftKey);
-  dismissFloatingShelf();
 });
 window.runtime.OnFileDrop((x, y, paths) => {
   showDropIndicator(null);
@@ -2342,11 +2295,6 @@ window.runtime.OnFileDrop((x, y, paths) => {
     const source = draggedEntry;
     handleLocalFileDrop(node, source, source.move);
     finishFileDrag();
-    return;
-  }
-  if (shelfDropTarget(node)) {
-    dismissFloatingShelf();
-    addToShelf({}, paths, true);
     return;
   }
   const target = dropDestination(node, null);
@@ -2364,33 +2312,6 @@ const sidebarToggle = document.querySelector("#sidebar-toggle");
 const sidebarRoom = window.matchMedia("(min-width: 64rem)");
 let manualSidebar = false;
 let savedSidebar;
-
-const shelf = bindShelf(document.querySelector("#shelf"), [document.querySelector("#shelf-sidebar"), rightGroup("shelf")], {
-  current: () => ({ index: activePane, path: panes[activePane].getState().snapshot?.path ?? "" }),
-  transfer: (action, target, paths) => openOperation(target.index, action, { drop: { pane: target.index, path: target.path }, paths, shelfPaths: true }),
-  renamed: () => Promise.all(panes.slice(0, paneNames.length).map(pane => pane.navigate("refresh"))),
-});
-window.go.main.Browser.IsFloatingShelf().then(floating => {
-  if (!floating) return;
-  document.documentElement.dataset.shelfWindow = "true";
-  function showShelf() {
-    if (!document.querySelector("dialog[open]")) shelf.open();
-  }
-  const shelfDialog = document.querySelector("#shelf");
-  document.querySelectorAll("dialog").forEach(dialog => {
-    dialog.addEventListener("close", () => setTimeout(showShelf, 0));
-  });
-  shelfDialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    window.runtime.Quit();
-  });
-  showShelf();
-});
-async function addToShelf(source, paths = [], externalDrop = false) {
-  const added = await (externalDrop ? shelf.drop(paths) : shelf.add(source, paths));
-  if (added) panes[source.pane ?? activePane].status("已加入暂存架");
-  else panes[source.pane ?? activePane].status("无法加入暂存架，请检查来源。", true);
-}
 
 function showSidebar(show) {
   sidebar.hidden = !show;
@@ -2549,8 +2470,6 @@ function commandOptions() {
     command("workspaces", "工作区", () => openLibrary("workspaces"), "Primary+Shift+KeyW", unavailable),
     command("check-updates", "检查更新…", openReleaseUpdates),
     command("bookmarks", "目录书签", () => openLibrary("bookmarks"), "", unavailable),
-    command("shelf", "暂存架", shelf.open, "Primary+Shift+KeyS"),
-    command("floating-shelf", "独立暂存架", () => window.go.main.Browser.OpenFloatingShelf()),
     command("launch", "快捷启动", quickLaunch.open, "Primary+Shift+KeyG"),
     command("sync", "比较文件夹", () => compareFromPane(index), "Primary+Shift+KeyD", unavailable),
     command("recovery", "文件恢复记录", openRecoveries),

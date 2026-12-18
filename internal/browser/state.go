@@ -68,7 +68,7 @@ type diskState struct {
 	RenamePresets   []RenameRule               `json:"renamePresets,omitempty"`
 	RecentFolders   []string                   `json:"recentFolders,omitempty"`
 	RecentFiles     []string                   `json:"recentFiles,omitempty"`
-	Shelf           []shelfRecord              `json:"shelf,omitempty"`
+	LegacyShelf     json.RawMessage            `json:"shelf,omitempty"`
 }
 
 type stateStore struct{ path string }

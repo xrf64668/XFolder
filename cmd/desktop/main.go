@@ -38,7 +38,6 @@ type Browser struct {
 	globalBindings   []systemBinding
 	startupSelection string
 	secondary        bool
-	floatingShelf    bool
 	cancel           context.CancelFunc
 	restartUpdate    func() error
 	syncPlan         *folderSyncJob
@@ -213,19 +212,6 @@ func (b *Browser) OpenWorkspaceWindow(clone bool) error {
 }
 
 func (b *Browser) openWorkspaceWindow(clone bool, selection string) error {
-	return b.startWorkspaceWindow("--workspace-window", clone, selection)
-}
-
-func (b *Browser) OpenFloatingShelf() error {
-	if b.floatingShelf {
-		return nil
-	}
-	return b.startWorkspaceWindow("--shelf-window", true, "")
-}
-
-func (b *Browser) IsFloatingShelf() bool { return b.floatingShelf }
-
-func (b *Browser) startWorkspaceWindow(mode string, clone bool, selection string) error {
 	path, state, err := b.workspace.WindowLaunch(clone)
 	if err != nil {
 		return err
@@ -234,16 +220,12 @@ func (b *Browser) startWorkspaceWindow(mode string, clone bool, selection string
 	if err != nil {
 		return err
 	}
-	args := []string{mode, path}
+	args := []string{"--workspace-window", path}
 	if selection != "" {
 		args = append(args, selection)
 	}
 	cmd := exec.Command(executable, args...)
 	cmd.Stdin = bytes.NewReader(state)
-	if mode == "--shelf-window" {
-		_, err := b.startUtilityWindow("shelf", cmd)
-		return err
-	}
 	return startDesktopWindow(cmd)
 }
 
@@ -259,61 +241,6 @@ func (b *Browser) ConfirmAction(message string) (bool, error) {
 
 func (b *Browser) Library(action string, pane int, value string) (browser.LibraryView, error) {
 	return b.workspace.Library(browser.LibraryAction(action), pane, value)
-}
-
-func (b *Browser) ShelfItems() ([]browser.ShelfItem, error) { return b.workspace.ShelfItems() }
-
-func (b *Browser) AddExpandedToShelf(pane int, revision uint64, parts []string) ([]browser.ShelfItem, error) {
-	return b.workspace.AddExpandedToShelf(pane, revision, parts)
-}
-
-func (b *Browser) ChangeShelf(action string, pane int, revision uint64, rows []int, external []string) ([]browser.ShelfItem, error) {
-	if action == "drop" {
-		// Wails sends paths separated by newlines. Recover the original macOS
-		// file URLs only when their encoded list matches this drop event.
-		if paths := draggedFiles(); len(paths) > 0 && strings.Join(paths, "\n") == strings.Join(external, "\n") {
-			external = paths
-		}
-		action = "add"
-	}
-	return b.workspace.ChangeShelf(action, pane, revision, rows, external)
-}
-
-func (b *Browser) RenameShelf(path, name string) ([]browser.ShelfItem, error) {
-	ctx, finish, err := b.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer finish()
-	return b.workspace.RenameShelf(ctx, path, name)
-}
-
-func (b *Browser) RenameShelfBatch(paths, names []string) ([]browser.ShelfItem, error) {
-	ctx, finish, err := b.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer finish()
-	return b.workspace.RenameShelfBatch(ctx, paths, names)
-}
-
-func (b *Browser) RunShelfService(name string, paths []string) error {
-	if len(paths) == 0 || len(paths) > 100 {
-		return errors.New("choose up to 100 available shelf items")
-	}
-	commands, err := b.workspace.QuickLaunches("list", "", browser.QuickLaunch{})
-	if err != nil {
-		return err
-	}
-	for _, command := range commands {
-		if command.Type == "service" && command.Name == name {
-			if _, err := b.workspace.ShelfSelection(paths); err != nil {
-				return err
-			}
-			return performFileService(command.Program, paths)
-		}
-	}
-	return errors.New("choose a configured file service")
 }
 
 func (b *Browser) FileOperationHistory() ([]browser.FileOperationLog, error) {
@@ -401,11 +328,10 @@ func run(args []string) error {
 	var workspace *browser.Workspace
 	defaults := [2]string{home, home}
 	spotlightWindow := len(args) == 2 && args[0] == "--spotlight-window"
-	floatingShelf := len(args) == 2 && args[0] == "--shelf-window"
 	if spotlightWindow && runtime.GOOS != "darwin" {
 		return fmt.Errorf("Spotlight is available on macOS")
 	}
-	secondary := spotlightWindow || floatingShelf || (len(args) == 2 || len(args) == 3) && args[0] == "--workspace-window"
+	secondary := spotlightWindow || (len(args) == 2 || len(args) == 3) && args[0] == "--workspace-window"
 	if secondary {
 		workspace, err = browser.LaunchWindow(args[1], defaults, os.Stdin)
 	} else {
@@ -414,7 +340,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	app := &Browser{workspace: workspace, secondary: secondary, floatingShelf: floatingShelf}
+	app := &Browser{workspace: workspace, secondary: secondary}
 	if !secondary {
 		app.restoreTransfers()
 	}
@@ -429,6 +355,7 @@ func run(args []string) error {
 		savedSize = workspace.MainWindowSize()
 		width, height = prepareDesktopStartup(title, savedSize)
 	}
+	var utilityFocus *os.File
 	if spotlightWindow {
 		app.spotlightClient, err = connectSpotlightParent()
 		if err != nil {
@@ -438,14 +365,7 @@ func run(args []string) error {
 		assetOptions.Middleware = spotlightWindowAssets
 		titleBar = mac.TitleBarDefault()
 		title, width, height, minWidth, minHeight = "Spotlight 搜索", 580, 600, 430, 380
-	}
-	if floatingShelf {
-		titleBar = mac.TitleBarDefault()
-		title, width, height, minWidth, minHeight = "XFolder 暂存架", 545, 460, 390, 320
-	}
-	var utilityFocus *os.File
-	if spotlightWindow || floatingShelf {
-		utilityFocus = inheritedUtilityFocus(spotlightWindow)
+		utilityFocus = inheritedUtilityFocus()
 		if utilityFocus != nil {
 			defer utilityFocus.Close()
 		}
@@ -458,7 +378,6 @@ func run(args []string) error {
 	mica := micaAvailable()
 	err = wails.Run(&options.App{
 		Title: title, Width: width, Height: height, MinWidth: minWidth, MinHeight: minHeight,
-		AlwaysOnTop:      floatingShelf,
 		BackgroundColour: options.NewRGB(243, 244, 246),
 		AssetServer:      assetOptions,
 		Bind:             []interface{}{app},

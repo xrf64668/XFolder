@@ -23,7 +23,6 @@
   <script src="archive.js" defer></script>
   <script src="folder-diff.js" defer></script>
   <script src="batch-rename.js" defer></script>
-  <script src="shelf.js" defer></script>
   <script src="folder-display.js" defer></script>
   <script src="recoveries.js" defer></script>
   <script src="bookmarks.js" defer></script>
@@ -122,7 +121,6 @@
       <nav id="finder-favorites" class="sidebar-recent" aria-label="访达收藏" hidden><h2>访达收藏</h2><div></div></nav>
       <nav id="finder-searches" class="sidebar-recent" aria-label="智能文件夹" hidden><h2>智能文件夹</h2><div></div></nav>
       <nav id="finder-tags" class="sidebar-recent" aria-label="访达标签" hidden><h2>访达标签</h2><div></div></nav>
-      <button class="location" type="button" id="shelf-sidebar">暂存架</button>
       <nav id="sidebar-workspaces" aria-label="已保存工作区" hidden></nav>
       <nav class="sidebar-recent" id="recent-folders" aria-labelledby="recent-folders-title" hidden>
         <h2 id="recent-folders-title">最近位置</h2>
@@ -163,7 +161,6 @@
           </details>
           <button type="button" class="chrome-button chrome-tool" data-chrome-command="terminal" data-icon="terminal" title="在内置终端打开当前目录" aria-expanded="false" aria-controls="terminal-panel">终端</button>
           <button type="button" class="chrome-button chrome-tool" data-chrome-command="sync" data-icon="sync" title="比较或同步文件夹">同步</button>
-          <button type="button" class="chrome-button chrome-tool" data-chrome-command="shelf" data-icon="tray">暂存架</button>
           <details class="chrome-menu" id="chrome-preview">
             <summary class="chrome-button chrome-tool" data-icon="preview">预览</summary>
             <div class="chrome-popover">
@@ -224,7 +221,6 @@
       <nav class="sidebar-mirror sidebar-recent" data-mirror="finder-favorites" aria-label="访达收藏" hidden><h2>访达收藏</h2><div></div></nav>
       <nav class="sidebar-mirror sidebar-recent" data-mirror="finder-searches" aria-label="智能文件夹" hidden><h2>智能文件夹</h2><div></div></nav>
       <nav class="sidebar-mirror sidebar-recent" data-mirror="finder-tags" aria-label="访达标签" hidden><h2>访达标签</h2><div></div></nav>
-      <button class="location sidebar-mirror" type="button" data-mirror="shelf">暂存架</button>
       <nav class="sidebar-mirror" data-mirror="workspaces" aria-label="已保存工作区" hidden></nav>
       <nav class="sidebar-mirror sidebar-recent" data-mirror="recent-folders" aria-label="最近位置" hidden><h2>最近位置</h2><div></div></nav>
       <nav class="sidebar-mirror sidebar-recent" data-mirror="recent-files" aria-label="最近文件" hidden><h2>最近文件</h2><div></div></nav>
@@ -572,7 +568,6 @@
             <label><input name="hideVolumes" type="checkbox" data-invert> 磁盘和网络位置</label>
             <label><input name="hideSidebarBookmarks" type="checkbox" data-invert> 目录书签</label>
             <label><input name="hideSidebarWorkspaces" type="checkbox" data-invert> 已保存工作区</label>
-            <label><input name="hideSidebarShelf" type="checkbox" data-invert> 暂存架</label>
             <label><input name="hideSidebarRename" type="checkbox" data-invert> 快速重命名</label>
             <label><input name="hideSidebarStart" type="checkbox" data-invert> 窗格起始位置</label>
             <label><input name="hideSidebarServers" type="checkbox" data-invert> 已保存服务器</label>
@@ -788,7 +783,7 @@
                 <button type="button" data-server-edit hidden>编辑文本</button>
                 <button type="button" data-server-external-open disabled>用默认编辑器打开草稿</button>
               </div>
-              <pre class="server-preview shelf-digests" hidden></pre>
+              <pre class="server-preview" hidden></pre>
               <section class="server-edit" hidden>
                 <label>远程文本草稿<textarea name="serverText" rows="9" spellcheck="false"></textarea></label>
                 <div class="template-buttons">
@@ -800,7 +795,6 @@
                 <button type="button" data-server-external-publish>提交外部草稿</button>
                 <button type="button" data-server-external-keep>保留为本地草稿</button>
               </div>
-              <button type="button" data-server-shelf>加入暂存架</button>
               <details class="server-share" hidden>
                 <summary>公开分享链接</summary>
                 <p>任何获得链接的人都可能访问此文件，有效期由存储服务决定。</p>
@@ -984,7 +978,7 @@
         </div>
         <label><span data-launch-program>程序路径</span><input name="program" required spellcheck="false"></label>
         <p data-launch-service-help hidden>输入访达「服务」菜单显示的名称。调用时，系统服务会收到选中的文件或文件夹。</p>
-        <label>参数<textarea name="args" rows="3" spellcheck="false" placeholder="每行一个参数。变量 $path、$selected、$paths、$stash_items"></textarea></label>
+        <label>参数<textarea name="args" rows="3" spellcheck="false" placeholder="每行一个参数。变量 $path、$selected、$paths"></textarea></label>
       </div>
       <footer class="dialog-footer">
         <p class="operation-feedback" role="status" hidden></p>
@@ -1063,51 +1057,6 @@
         <div class="dialog-actions"><button type="button" class="operation-cancel" data-display-reset>恢复默认</button><button type="button" class="operation-cancel" data-display-close>关闭</button><button type="submit" class="operation-confirm">保存该目录设置</button></div>
       </footer>
     </form>
-  </dialog>
-  <div id="shelf-drag-target" aria-hidden="true" hidden>拖到这里加入暂存架</div>
-  <dialog id="shelf" aria-labelledby="shelf-title" style="--wails-drop-target: drop" class="desktop-dialog">
-    <div class="dialog-frame">
-      <header class="dialog-heading">
-        <h2 tabindex="-1" autofocus id="shelf-title">暂存架</h2>
-      </header>
-      <div class="dialog-body">
-        <p>传输目标 <span class="shelf-target"></span></p>
-        <p class="shelf-empty">暂无暂存项目</p>
-        <ul class="shelf-items" aria-label="暂存项目"></ul>
-        <form class="shelf-rename" hidden>
-          <div class="shelf-rename-fields"></div>
-          <div class="template-buttons">
-            <button type="button" data-shelf-rename-cancel>取消</button>
-            <button type="submit" class="operation-confirm">确认重命名</button>
-          </div>
-        </form>
-        <div class="template-buttons">
-          <button type="button" data-shelf-add>添加文件…</button>
-          <button type="button" data-shelf-clipboard>从剪贴板添加</button>
-          <button type="button" data-shelf-remove>移除所选</button>
-          <button type="button" data-shelf-rename>重命名所选…</button>
-          <button type="button" data-shelf-clear>清空</button>
-          <button type="button" data-shelf-share hidden>系统分享</button>
-          <select data-shelf-service aria-label="文件服务" hidden><option value="">文件服务…</option></select>
-          <button type="button" data-shelf-hashes>计算哈希</button>
-        </div>
-        <pre class="shelf-digests" hidden></pre>
-        <details>
-          <summary>从网页添加</summary>
-          <label>HTTPS 文件地址<input class="shelf-url" type="url" spellcheck="false"></label>
-          <button type="button" data-shelf-url>下载到暂存架</button>
-        </details>
-      </div>
-      <footer class="dialog-footer">
-        <p class="operation-feedback" role="status" hidden></p>
-        <div class="dialog-actions">
-          <button type="button" data-shelf-float>独立浮窗</button>
-          <button type="button" class="operation-cancel" data-shelf-close>关闭</button>
-          <button type="button" class="operation-cancel" data-shelf-copy>复制所选…</button>
-          <button type="button" class="operation-confirm" data-shelf-move>移动所选…</button>
-        </div>
-      </footer>
-    </div>
   </dialog>
   <dialog id="rename-history" aria-labelledby="rename-history-title" class="desktop-dialog">
     <div class="dialog-frame">

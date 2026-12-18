@@ -16,7 +16,6 @@ const desktopIcons = {
   theme: '<path d="M20 14a8 8 0 1 1-10-10 8 8 0 0 0 10 10Z"/>',
   terminal: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',
   sync: '<path d="M20 8H5l4-4M4 16h15l-4 4"/>',
-  tray: '<path d="M8 12H4l2-7h12l2 7h-4l-2 3h-4Zm-4 0v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6"/>',
   preview: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>',
   "preview-panel": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M15 5v14"/>',
   rename: '<path d="m15 5 4 4M5 19l4-.8L20 7a1.4 1.4 0 0 0-2-2L7 16Z"/>',

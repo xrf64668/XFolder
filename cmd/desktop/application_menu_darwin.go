@@ -16,7 +16,7 @@ import (
 func (b *Browser) ToggleMacWindowFill() { C.xfolderToggleWindowFill() }
 
 func (b *Browser) SetMacApplicationMenu(json string) {
-	if b.floatingShelf || b.spotlightClient != nil {
+	if b.spotlightClient != nil {
 		return
 	}
 	value := C.CString(json)

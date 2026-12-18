@@ -64,19 +64,13 @@ func (b *Browser) startUtilityWindow(key string, cmd *exec.Cmd) (bool, error) {
 	return true, nil
 }
 
-func inheritedUtilityFocus(spotlight bool) *os.File {
+func inheritedUtilityFocus() *os.File {
 	if runtime.GOOS != "darwin" || os.Getenv(utilityFocusEnv) != "1" {
 		return nil
 	}
 	// Spotlight uses descriptors 3 and 4 for its workspace connection.
-	var file *os.File
-	if spotlight {
-		syscall.CloseOnExec(5)
-		file = os.NewFile(5, "Spotlight window requests")
-	} else {
-		syscall.CloseOnExec(3)
-		file = os.NewFile(3, "shelf window requests")
-	}
+	syscall.CloseOnExec(5)
+	file := os.NewFile(5, "Spotlight window requests")
 	info, err := file.Stat()
 	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
 		file.Close()

@@ -119,16 +119,7 @@ func (w *Workspace) PrepareLaunch(name string, pane int, revision uint64, rows [
 		case "$paths":
 			request.Args = append(request.Args, selected...)
 		case "$stash_items", "$shelf":
-			items, err := w.ShelfItems()
-			if err != nil {
-				return LaunchRequest{}, err
-			}
-			for _, entry := range items {
-				if entry.Unavailable {
-					return LaunchRequest{}, errors.New("a shelved file changed or is unavailable")
-				}
-				request.Args = append(request.Args, entry.Path)
-			}
+			return LaunchRequest{}, errors.New("暂存架已移除，请编辑快捷启动参数。可用 $paths 传入当前选中的文件。")
 		default:
 			path := ""
 			matches := quickLaunchVariable.FindAllString(value, -1)

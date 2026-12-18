@@ -139,18 +139,6 @@ func undoOperationItem(ctx context.Context, state *diskState, action fileops.Act
 	if item.Undone && action == fileops.Remove {
 		forgetRecovery(state, item.Undo.Path)
 	}
-	if item.Undone && action == fileops.Rename && file.Destination != "" {
-		for i := range state.Shelf {
-			record := &state.Shelf[i]
-			if record.Identity != item.Undo.Identity || filepath.Base(record.Path) != filepath.Base(item.Undo.Path) {
-				continue
-			}
-			parent := filepath.Dir(record.Path)
-			if resolved, err := filepath.EvalSymlinks(parent); err == nil && resolved == filepath.Dir(item.Undo.Path) {
-				record.Path = filepath.Join(parent, filepath.Base(file.Destination))
-			}
-		}
-	}
 	if item.Undone && item.Undo.Retained != nil {
 		forgetRecovery(state, item.Undo.Retained.Path)
 	}

@@ -26,7 +26,6 @@ type Workspace struct {
 	stateError      string
 	sidebar         *bool
 	temporary       bool
-	shelf           []shelfRecord
 	windowTabs      []savedWorkspace
 	activeWindowTab int
 	separateWindow  bool
@@ -57,7 +56,6 @@ type Operation struct {
 	Name           string         `json:"name"`
 	Template       string         `json:"template"`
 	Drop           *DropTarget    `json:"drop,omitempty"`
-	Shelf          []string       `json:"shelf,omitempty"`
 	Paths          []string       `json:"paths,omitempty"`
 }
 
@@ -172,16 +170,7 @@ func (w *Workspace) Operate(ctx context.Context, operation Operation) OperationR
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	result := OperationResult{Panes: w.view().Panes, RefreshError: make([]string, w.visiblePaneCount())}
-	var requests []fileops.Request
-	var shelfSources []shelfRecord
-	var err error
-	if len(operation.Shelf) > 0 && len(operation.Parts) > 0 {
-		err = errors.New("请选择一个操作来源")
-	} else if len(operation.Shelf) > 0 {
-		requests, shelfSources, err = w.shelfRequests(operation, result.Panes)
-	} else {
-		requests, err = operation.requests(result.Panes)
-	}
+	requests, err := operation.requests(result.Panes)
 	if err == nil && operation.Action == fileops.Create {
 		err = w.applyFileTemplate(&requests[0], operation.Template)
 	}
@@ -205,11 +194,6 @@ func (w *Workspace) Operate(ctx context.Context, operation Operation) OperationR
 	}
 	if recordErr := w.RecordRecoveries(result.Recoveries); recordErr != nil {
 		err = errors.Join(err, fmt.Errorf("could not record recovery paths: %w", recordErr))
-	}
-	if operation.Action == fileops.Move && len(shelfSources) != 0 && result.Completed != 0 {
-		if shelfErr := w.removeMovedShelfItems(shelfSources[:result.Completed]); shelfErr != nil {
-			err = errors.Join(err, fmt.Errorf("could not update shelf after moving files: %w", shelfErr))
-		}
 	}
 	result.setError(err)
 	record.Completed, record.Error = result.Completed, result.Error

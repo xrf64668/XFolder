@@ -122,7 +122,7 @@ function bindCommandPreferences(dialog, toolbar, available, hideDefault, updateN
     form.elements.primary.value = keys[0] ?? "";
     form.elements.secondary.value = keys[1] ?? "";
     const id = keySource.value;
-    const canBeGlobal = ["workspaces", "launch", "shelf", "file-panel", "desktop-toggle"].includes(id) || id.startsWith("launch:");
+    const canBeGlobal = ["workspaces", "launch", "file-panel", "desktop-toggle"].includes(id) || id.startsWith("launch:");
     form.querySelector("[data-global-shortcuts]").hidden = !["darwin", "windows", "linux"].includes(document.documentElement.dataset.platform) || !canBeGlobal;
     form.elements.globalShortcut.checked = edit.global.includes(id);
   }

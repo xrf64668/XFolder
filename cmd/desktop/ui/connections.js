@@ -671,6 +671,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     retryPassword = false;
     fingerprint.removeAttribute("aria-invalid");
     remove.disabled = !profile;
+    form.querySelector("[data-server-autosave]").hidden = Boolean(profile);
     for (const key of profileFields) {
       form.elements[key].value = profile?.[key] ?? ({ protocol: "sftp", port: 22, auth: "password" }[key] ?? "");
     }
@@ -841,6 +842,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       return;
     }
     const profile = readProfile();
+    const selected = saved.find(item => item.name === profiles.value) ?? {};
+    const remember = !form.elements.remember.disabled && form.elements.remember.checked;
     call(async () => {
       if (profile.protocol === "sftp" && profile.auth === "password" &&
           !form.elements.secret.value && !profile.credential) {
@@ -855,11 +858,16 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       if (!retryPassword) form.elements.secret.value = "";
       editor.inert = true;
       try {
-        const view = await api().ConnectServer(profile, secret);
+        const result = await api().ConnectAndSaveServer(selected, profile, remember, secret);
         retryPassword = false;
         form.elements.secret.value = "";
-        activate(view);
-        report("已连接");
+        if (result.profiles) {
+          saved = result.profiles;
+          fillName(result.view.name);
+        }
+        activate(result.view);
+        if (result.profiles) profilesChanged(saved);
+        report(result.warning || (result.profiles ? "已连接并保存服务器配置" : "已连接"), Boolean(result.warning));
       } finally {
         editor.inert = false;
       }

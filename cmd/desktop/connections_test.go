@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"xfolder/internal/browser"
@@ -354,5 +355,84 @@ func TestBackgroundUploadDoesNotOwnForeground(t *testing.T) {
 	}
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal("cancelled move lost original", err)
+	}
+}
+
+func TestManualServerPersistence(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state.json")
+	launch := func() *Browser {
+		w, err := browser.Launch([]string{"--state", state}, [2]string{dir, dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &Browser{workspace: w}
+		t.Cleanup(b.closeServers)
+		return b
+	}
+	b := launch()
+	p := remote.Profile{Protocol: "sftp", Name: "team", Host: "example.invalid", Port: 22, User: "dev", Auth: "password",
+		Fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", Start: "/project"}
+	var blank remote.Profile
+	_, err := b.connectAndSaveServer(blank, p, true, "wrong", func(context.Context, remote.Profile, string) (remote.FileSession, remote.Directory, error) {
+		return nil, remote.Directory{}, errors.New("login failed")
+	})
+	panel, panelErr := b.ServerPanel()
+	if err == nil || panelErr != nil || len(panel.Saved) != 0 || len(panel.Connected) != 0 {
+		t.Fatalf("failed login persisted: %+v %v %v", panel, err, panelErr)
+	}
+	cancelled := new(testFileSession)
+	_, err = b.connectAndSaveServer(blank, p, false, "once", func(context.Context, remote.Profile, string) (remote.FileSession, remote.Directory, error) {
+		b.CancelOperation()
+		return cancelled, remote.Directory{Path: "/"}, nil
+	})
+	panel, panelErr = b.ServerPanel()
+	if !errors.Is(err, context.Canceled) || cancelled.closed != 1 || panelErr != nil || len(panel.Saved) != 0 || len(panel.Connected) != 0 {
+		t.Fatalf("cancelled login persisted: %+v %v %v", panel, err, panelErr)
+	}
+	open := func(_ context.Context, login remote.Profile, secret string) (remote.FileSession, remote.Directory, error) {
+		if err := login.Validate(); err != nil || secret == "" || login.AutoStartup || login.OnDemand {
+			t.Fatalf("unexpected login: %+v %v", login, err)
+		}
+		return new(testFileSession), remote.Directory{Path: login.Start}, nil
+	}
+	result, err := b.connectAndSaveServer(blank, p, false, "one-time-secret", open)
+	if err != nil || result.Warning != "" || len(result.Profiles) != 1 || result.Profiles[0] != p {
+		t.Fatalf("new connection: %+v %v", result, err)
+	}
+	panel, err = b.ServerPanel()
+	if err != nil || len(panel.Saved) != 1 || !panel.Saved[0].Connected || len(panel.Connected) != 1 {
+		t.Fatalf("active server: %+v %v", panel, err)
+	}
+	b.DisconnectServer(result.View.ID)
+	data, err := os.ReadFile(state)
+	if err != nil || strings.Contains(string(data), "one-time-secret") {
+		t.Fatal("missing state or plaintext credential", err)
+	}
+	b = launch()
+	panel, err = b.ServerPanel()
+	if err != nil || len(panel.Connected) != 0 || len(panel.Saved) != 1 || panel.Saved[0].Connected || panel.Saved[0].Profile != p {
+		t.Fatalf("after restart: %+v %v", panel, err)
+	}
+	next := p
+	next.Start = "/temporary"
+	result, err = b.connectAndSaveServer(p, next, false, "once", open)
+	if err != nil || result.Warning != "" {
+		t.Fatalf("repeat: %+v %v", result, err)
+	}
+	next.Host = "other.invalid"
+	result, err = b.connectAndSaveServer(blank, next, false, "once", open)
+	panel, panelErr = b.ServerPanel()
+	if err != nil || result.Warning == "" || panelErr != nil || len(panel.Connected) != 2 || len(panel.Saved) != 1 || panel.Saved[0].Profile != p {
+		t.Fatalf("name conflict: %+v %+v %v %v", result, panel, err, panelErr)
+	}
+	// Reject the credential before hitting the OS keychain. The non-secret
+	// profile should survive without enabling unattended login.
+	next.Name = "other"
+	next.AutoStartup, next.OnDemand = true, true
+	result, err = b.connectAndSaveServer(blank, next, true, strings.Repeat("x", 1025), open)
+	next.AutoStartup, next.OnDemand = false, false
+	if err != nil || result.Warning == "" || len(result.Profiles) != 2 || result.Profiles[1] != next {
+		t.Fatalf("credential fallback: %+v %v", result, err)
 	}
 }

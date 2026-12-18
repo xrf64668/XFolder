@@ -50,6 +50,10 @@ func (b *Browser) SFTPHostFingerprint(host string, port int) (string, error) {
 }
 
 func (b *Browser) ConnectServer(profile remote.Profile, secret string) (serverView, error) {
+	return b.connectWith(profile, secret, openServer)
+}
+
+func (b *Browser) connectWith(profile remote.Profile, secret string, open serverOpener) (serverView, error) {
 	key, err := remote.NormalizePublicKey(profile.PublicKey)
 	if err != nil {
 		return serverView{}, err
@@ -61,7 +65,7 @@ func (b *Browser) ConnectServer(profile remote.Profile, secret string) (serverVi
 	}
 	defer finish()
 	generation := b.supersedeServerStartup()
-	return b.connectServer(ctx, profile, secret, generation)
+	return b.connectServer(ctx, profile, secret, generation, open)
 }
 
 type serverConnection struct {
@@ -102,7 +106,7 @@ func (b *Browser) ConnectStartupServer() (serverView, error) {
 		generation := b.remoteGeneration
 		b.remoteStartup = cancel
 		b.mu.Unlock()
-		view, err := b.connectServer(ctx, profile, "", generation)
+		view, err := b.connectServer(ctx, profile, "", generation, openServer)
 		b.mu.Lock()
 		superseded := b.remoteGeneration != generation
 		if !superseded {
@@ -161,7 +165,7 @@ func (b *Browser) supersedeServerStartup() uint64 {
 	return b.remoteGeneration
 }
 
-func (b *Browser) connectServer(ctx context.Context, profile remote.Profile, secret string, generation uint64) (serverView, error) {
+func (b *Browser) connectServer(ctx context.Context, profile remote.Profile, secret string, generation uint64, open serverOpener) (serverView, error) {
 	if err := ctx.Err(); err != nil {
 		return serverView{}, err
 	}
@@ -172,7 +176,7 @@ func (b *Browser) connectServer(ctx context.Context, profile remote.Profile, sec
 	if err := ctx.Err(); err != nil {
 		return serverView{}, err
 	}
-	session, directory, err := openServer(ctx, profile, secret)
+	session, directory, err := open(ctx, profile, secret)
 	if err != nil {
 		return serverView{}, err
 	}
@@ -204,6 +208,57 @@ func (b *Browser) SaveAndReconnectServer(edit serverProfileEdit, profile remote.
 }
 
 type serverOpener func(context.Context, remote.Profile, string) (remote.FileSession, remote.Directory, error)
+
+// Only a manual form submission can add a server. Startup and transfer retries
+// must never recreate a deleted profile or change a stored credential.
+func (b *Browser) ConnectAndSaveServer(selected, profile remote.Profile, remember bool, secret string) (reconnectResult, error) {
+	return b.connectAndSaveServer(selected, profile, remember, secret, openServer)
+}
+
+func (b *Browser) connectAndSaveServer(selected, profile remote.Profile, remember bool, secret string, open serverOpener) (reconnectResult, error) {
+	// Automatic login is a preference for later, once the credential is stored.
+	login := profile
+	login.AutoStartup, login.OnDemand = false, false
+	view, err := b.connectWith(login, secret, open)
+	if err != nil {
+		return reconnectResult{}, err
+	}
+	result := reconnectResult{View: view}
+	edit, err := b.ServerProfileForEdit(view.ID)
+	if err != nil {
+		result.Warning = "已连接，无法读取服务器配置：" + err.Error()
+		return result, nil
+	}
+	if edit.Previous != "" {
+		// A repeat login is not an edit. Only replace a credential explicitly
+		// supplied for the same saved profile that the form was opened with.
+		if !remember || secret == "" {
+			return result, nil
+		}
+		if selected != edit.Profile {
+			result.Warning = "已连接，未覆盖已有配置。请在「编辑」中保存新凭据。"
+			return result, nil
+		}
+		profile = edit.Profile
+	} else if selected.Name == profile.Name && selected.Name != "" {
+		result.Warning = "已连接，原配置未更新。请在「编辑」中保存更改。"
+		return result, nil
+	}
+
+	result.Profiles, err = b.SaveConnectedServerProfile(edit, profile, remember, secret)
+	if err != nil && result.Profiles == nil && remember && edit.Previous == "" {
+		// A locked or unavailable credential store need not lose the server.
+		profile.AutoStartup, profile.OnDemand = false, false
+		result.Profiles, err = b.SaveConnectedServerProfile(edit, profile, false, "")
+		if err == nil {
+			result.Warning = "已连接并保存服务器，但凭据未保存。下次连接时请重新输入。"
+		}
+	}
+	if err != nil {
+		result.Warning = "已连接，但保存配置时出错：" + err.Error()
+	}
+	return result, nil
+}
 
 func (b *Browser) saveAndReconnectServer(edit serverProfileEdit, profile remote.Profile, remember bool, secret string, open serverOpener) (reconnectResult, error) {
 	ctx, finish, err := b.beginOperation()

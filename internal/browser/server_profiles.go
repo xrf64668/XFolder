@@ -50,7 +50,7 @@ func (w *Workspace) UpdateServerProfiles(action, previous string, profile remote
 			}
 			for i, current := range state.ServerProfiles {
 				if current.Name == profile.Name && i != index {
-					return errors.New("a server with this name already exists")
+					return errors.New("已有同名服务器，请换一个名称后保存")
 				}
 			}
 			if index < 0 {

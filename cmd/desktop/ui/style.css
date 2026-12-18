@@ -1913,6 +1913,7 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 #transfer-list li + li { border-top: 1px solid var(--row-line); }
 .transfer-direction { color: var(--accent); font-weight: 500; }
 .transfer-file > * { display: block; }
+.transfer-parent { display: none; }
 .transfer-file strong { font-size: .8125rem; font-weight: 550; color: var(--ink); }
 .transfer-file small { margin-top: .1rem; font-size: .71875rem; }
 .transfer-track > div { justify-content: space-between; margin-bottom: .3rem; }
@@ -1934,6 +1935,8 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 .workspace-status[hidden]:has(.transfer-panel:not([hidden])) { display: flex !important; }
 .workspace-status[hidden] > :not(.transfer-panel) { display: none; }
 @container (max-width: 39rem) {
+  .transfer-prefix { display: none; }
+  .transfer-parent { display: inline; }
   #transfer-list li { grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem .5rem; }
   .transfer-track, .transfer-detail { grid-column: 1 / -1; }
   .transfer-controls { grid-row: 1; grid-column: 3; }

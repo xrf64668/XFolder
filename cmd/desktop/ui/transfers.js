@@ -38,9 +38,24 @@ function bindServerTransfers(panel, api, completed, reconnect) {
     const row = template.content.firstElementChild.cloneNode(true);
     const direction = job.upload ? "上传" : "下载";
     row.querySelector(".transfer-direction").textContent = direction;
-    row.querySelector("strong").textContent = job.name;
-    row.querySelector("small").textContent = job.server + " · " + job.directory;
-    row.querySelector("progress").setAttribute("aria-label", direction + " " + job.name);
+    const label = job.relative || job.name;
+    const name = row.querySelector("strong");
+    const location = row.querySelector("small");
+    const prefix = label.slice(0, -job.name.length);
+    if (prefix) {
+      const path = document.createElement("span");
+      path.className = "transfer-prefix";
+      path.textContent = prefix;
+      name.append(path);
+      const parent = document.createElement("span");
+      parent.className = "transfer-parent";
+      parent.textContent = prefix + " · ";
+      location.append(parent);
+    }
+    name.append(job.name + (job.folder ? "/" : ""));
+    location.append(job.server + " · " + job.directory);
+    row.querySelector(".transfer-file").title = label;
+    row.querySelector("progress").setAttribute("aria-label", direction + " " + label);
     for (const button of row.querySelectorAll("button")) {
       button.onclick = () => control(job.id, button.dataset.action);
     }
@@ -65,21 +80,24 @@ function bindServerTransfers(panel, api, completed, reconnect) {
     controls.hidden = finished(job) || job.state === "cancelling";
     pause.dataset.action = paused ? "resume" : "pause";
     pause.textContent = job.state === "waiting" && job.restart ? "重传" : paused ? "继续" : "暂停";
-    pause.setAttribute("aria-label", pause.textContent + " " + job.name);
-    controls.lastElementChild.setAttribute("aria-label", "取消 " + job.name);
+    pause.setAttribute("aria-label", pause.textContent + " " + (job.relative || job.name));
+    controls.lastElementChild.setAttribute("aria-label", "取消 " + (job.relative || job.name));
     meter.max = known ? job.total : 1;
     if (running && !known) meter.removeAttribute("value");
     else meter.value = job.state === "done" ? meter.max : job.bytes;
-    row.querySelector(".transfer-state").textContent = running ?
+    row.querySelector(".transfer-state").textContent = job.folder ?
+      (running ? "正在展开…" : job.state === "done" ? "目录已展开" : labels[job.state]) : running ?
       (full ? "正在确认…" : [percent, formatSize(job.speed) + "/s"].filter(Boolean).join(" · ")) :
       [labels[job.state], paused && percent].filter(Boolean).join(" · ");
-    row.querySelector(".transfer-bytes").textContent = formatSize(job.bytes) + (known ? " / " + formatSize(job.total) : "");
+    meter.hidden = !!job.folder;
+    row.querySelector(".transfer-bytes").textContent = job.folder ?
+      (job.skipped ? "跳过 " + job.skipped + " 项" : "文件夹") : formatSize(job.bytes) + (known ? " / " + formatSize(job.total) : "");
     const detail = row.querySelector(".transfer-detail");
     detail.title = job.error || "";
     detail.textContent = job.state === "waiting" ?
       [job.error || "连接原服务器后继续", job.restart ? "该任务需要从头传输" : ""].filter(Boolean).join(" · ") :
       job.state === "failed" ? job.error :
-      job.recovery ? "原件保留在 " + job.recovery : job.state === "done" ? job.destination : "";
+      job.recovery ? "原件保留在 " + job.recovery : job.state === "done" && !job.folder ? job.destination : "";
   }
 
   async function poll(open = false) {

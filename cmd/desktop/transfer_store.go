@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -35,12 +36,14 @@ type storedTransfer struct {
 	Task     transferInfo
 	Endpoint string
 	Modified time.Time
+	Parent   string `json:",omitempty"`
 }
 
 type transferStore struct {
 	dir      string
 	lock     *os.File
 	endpoint string
+	parent   string
 	modified time.Time
 }
 
@@ -62,7 +65,7 @@ func (j *transferJob) save() error {
 	}
 	info := j.transferInfo
 	info.Connection, info.Error, info.Speed = "", "", 0
-	data, err := json.Marshal(storedTransfer{info, j.store.endpoint, j.store.modified})
+	data, err := json.Marshal(storedTransfer{info, j.store.endpoint, j.store.modified, j.store.parent})
 	if err != nil {
 		return err
 	}
@@ -96,12 +99,15 @@ func (j *transferJob) release(discard bool) {
 	}
 }
 
-func (b *Browser) persistBatch(batch []*transferJob, p remote.Profile) error {
+func (b *Browser) persistBatch(ctx context.Context, batch []*transferJob, endpoint, parent string) error {
 	root := b.workspace.TransferDirectory()
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return err
 	}
 	for _, j := range batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		dir := filepath.Join(root, rand.Text())
 		if err := os.Mkdir(dir, 0700); err != nil {
 			return err
@@ -111,7 +117,7 @@ func (b *Browser) persistBatch(batch []*transferJob, p remote.Profile) error {
 			return err
 		}
 		j.store = store
-		store.endpoint = transferEndpoint(p)
+		store.endpoint, store.parent = endpoint, parent
 		if j.Upload {
 			store.modified = j.source.Info.ModTime()
 		}
@@ -120,6 +126,18 @@ func (b *Browser) persistBatch(batch []*transferJob, p remote.Profile) error {
 		}
 	}
 	return nil
+}
+
+func pendingHandoff(root, parent string) bool {
+	if !transferToken.MatchString(parent) {
+		return false
+	}
+	for _, marker := range []string{"task.json", "cancelled"} {
+		if _, err := os.Stat(filepath.Join(root, parent, marker)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 var transferToken = regexp.MustCompile("^[A-Z2-7]{26}$")
@@ -143,8 +161,15 @@ func (b *Browser) restoreTransfers() {
 			store.lock.Close()
 			continue
 		}
+		// A crash before the folder handed off its complete batch can leave
+		// provisional children. Only the original folder may be replayed.
+		if pendingHandoff(root, rec.Parent) {
+			(&transferJob{store: store}).release(true)
+			continue
+		}
 		t := rec.Task
-		if !transferToken.MatchString(t.ID) || len(rec.Endpoint) != 64 || !path.IsAbs(t.Directory) || !filepath.IsAbs(t.Local) || !filepath.IsLocal(t.Name) || strings.ContainsAny(t.Name, "/\\\x00") || t.Name == "." {
+		if !transferToken.MatchString(t.ID) || len(rec.Endpoint) != 64 || !path.IsAbs(t.Directory) || !filepath.IsAbs(t.Local) || !transferName(t.Name) ||
+			(t.Folder && (t.Move || t.Relative == "")) || (t.Relative != "" && (path.Base(t.Relative) != t.Name || path.Clean(t.Relative) != t.Relative || path.IsAbs(t.Relative) || strings.HasPrefix(t.Relative, "../"))) {
 			store.lock.Close()
 			continue
 		}
@@ -172,7 +197,8 @@ func (b *Browser) attachTransfersLocked(conn *serverConnection) {
 		if j.store == nil || j.cancel != nil || conn.id == j.broken || j.store.endpoint != endpoint || j.Connection != "" {
 			continue
 		}
-		j.session, j.Connection, j.Server = conn.session, conn.id, conn.profile.Name
+		j.Connection, j.Server = conn.id, conn.profile.Name
+		j.bind(conn.session, conn.profile.Protocol)
 		if j.State == "waiting" {
 			j.State = "queued"
 		}

@@ -36,6 +36,9 @@ type transferInfo struct {
 	Pane        int    `json:"pane"`
 	Local       string `json:"local"`
 	Name        string `json:"name"`
+	Folder      bool   `json:"folder,omitempty"`
+	Relative    string `json:"relative,omitempty"`
+	Skipped     int    `json:"skipped,omitempty"`
 	Upload      bool   `json:"upload"`
 	Move        bool   `json:"move"`
 	State       string `json:"state"`
@@ -53,6 +56,7 @@ type transferInfo struct {
 type transferJob struct {
 	transferInfo
 	session   remote.FileSession
+	protocol  string
 	source    fileops.LocalItem
 	store     *transferStore
 	broken    string
@@ -106,9 +110,12 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 	}
 	var batch []*transferJob
 	seen := make(map[string]bool)
-	add := func(name string, size int64, source fileops.LocalItem) error {
-		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") || seen[name] {
+	add := func(name string, folder bool, size int64, source fileops.LocalItem) error {
+		if !transferName(name) || seen[name] {
 			return errors.New("文件名无效或重复")
+		}
+		if folder && (single != nil || req.Move) {
+			return errors.New("文件夹仅支持复制，请取消勾选「传输成功后，将原件保留到恢复区」")
 		}
 		seen[name] = true
 		j := single
@@ -119,6 +126,9 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 			j.ID = rand.Text()
 		}
 		j.Name, j.Total, j.source = name, size, source
+		if folder {
+			j.Folder, j.Relative, j.Total = true, name, 0
+		}
 		j.Upload, j.Move, j.State = source.Info != nil, req.Move, "queued"
 		j.Directory, j.Local, j.Pane = req.Directory, local, req.Pane
 		batch = append(batch, j)
@@ -129,18 +139,18 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
-			return errors.New("只能上传普通文件")
+		if !info.Mode().IsRegular() && !info.IsDir() {
+			return errors.New("只能上传普通文件或文件夹")
 		}
-		if err := add(filepath.Base(source), info.Size(), fileops.LocalItem{Path: source, Info: info}); err != nil {
+		if err := add(filepath.Base(source), info.IsDir(), info.Size(), fileops.LocalItem{Path: source, Info: info}); err != nil {
 			return err
 		}
 	}
 	for _, file := range req.Files {
-		if !file.Regular || file.Directory {
-			return errors.New("只能下载普通文件")
+		if file.Regular == file.Directory {
+			return errors.New("只能下载普通文件或文件夹")
 		}
-		if err := add(file.Name, file.Size, fileops.LocalItem{}); err != nil {
+		if err := add(file.Name, file.Directory, file.Size, fileops.LocalItem{}); err != nil {
 			return err
 		}
 	}
@@ -160,11 +170,11 @@ func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) err
 		return errors.New("此服务器不支持将原件移至恢复区")
 	}
 	for _, j := range batch {
-		j.session, j.Connection, j.Server = conn.session, conn.id, conn.profile.Name
-		j.Restart = j.Upload && (conn.profile.Protocol == "rclone" || conn.profile.Protocol == "webdav" && j.Total <= remote.WebDAVBlockSize)
+		j.Connection, j.Server = conn.id, conn.profile.Name
+		j.bind(conn.session, conn.profile.Protocol)
 	}
 	if single == nil {
-		if err := b.persistBatch(batch, conn.profile); err != nil {
+		if err := b.persistBatch(context.Background(), batch, transferEndpoint(conn.profile), ""); err != nil {
 			for _, j := range batch {
 				j.release(true)
 			}
@@ -242,9 +252,38 @@ func (b *Browser) runTransfer(ctx context.Context, j *transferJob) {
 	}
 	progress(j.Bytes, -1)
 	firstSample = true
-	result, err := b.copyTransfer(ctx, j, func(n int64) { progress(n, -1) })
+	var result fileops.Result
+	var children []*transferJob
+	var skipped int
+	report := func(n int64) { progress(n, -1) }
+	err := j.checkParents(ctx)
+	if err == nil {
+		if j.Folder {
+			children, skipped, result, err = b.expandFolder(ctx, j, report)
+		} else {
+			result, err = b.copyTransfer(ctx, j, report)
+		}
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if j.Folder {
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			// Commit the handoff only once every child has a durable record.
+			err = os.Remove(filepath.Join(j.store.dir, "task.json"))
+		}
+		if err == nil {
+			j.Skipped = skipped
+			b.transfers = append(b.transfers, children...)
+		} else {
+			result = fileops.Result{}
+			for _, child := range children {
+				child.release(true)
+			}
+		}
+	}
 	if j.store != nil && j.State != "cancelling" && canRetryTransfer(result, err) {
 		if j.Upload && remote.WebDAVRequiresRestart(j.store.dir) {
 			j.Restart = true
@@ -273,7 +312,7 @@ func (b *Browser) runTransfer(ctx context.Context, j *transferJob) {
 // A failure retaining the original after publication must not replay the copy.
 func canRetryTransfer(result fileops.Result, err error) bool {
 	return err != nil && result.Destination == "" && result.RecoveryPath == "" &&
-		!errors.Is(err, fileops.ErrSourceChanged) && !errors.Is(err, os.ErrExist) &&
+		!errors.Is(err, os.ErrInvalid) && !errors.Is(err, fileops.ErrSourceChanged) && !errors.Is(err, os.ErrExist) &&
 		!errors.Is(err, os.ErrPermission) && !errors.Is(err, os.ErrNotExist)
 }
 
@@ -338,7 +377,12 @@ func (j *transferJob) stop() {
 	} else {
 		j.State, j.Speed = "cancelling", 0
 		if j.store != nil {
-			_ = os.Remove(filepath.Join(j.store.dir, "task.json"))
+			record := filepath.Join(j.store.dir, "task.json")
+			if j.Folder {
+				_ = os.Rename(record, filepath.Join(j.store.dir, "cancelled"))
+			} else {
+				_ = os.Remove(record)
+			}
 		}
 		j.cancel(context.Canceled)
 	}

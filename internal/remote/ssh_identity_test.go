@@ -444,9 +444,14 @@ func TestTransferSFTPRestart(t *testing.T) {
 	info, _ := os.Stat(name)
 	item := fileops.LocalItem{Path: name, Info: info}
 	first := connect()
+	for _, folder := range []string{"/tree", "/tree/nested", "/tree/nested", "/tree/empty"} {
+		if err := EnsureFolder(t.Context(), first, folder); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dir := t.TempDir()
 	ctx := WithCheckpoint(t.Context(), dir)
-	_, err := UploadFileWithProgress(ctx, first, item, "/a.bin", func(n int64) {
+	_, err := UploadFileWithProgress(ctx, first, item, "/tree/nested/a.bin", func(n int64) {
 		if n > 128<<10 {
 			first.socket.Close()
 		}
@@ -457,7 +462,7 @@ func TestTransferSFTPRestart(t *testing.T) {
 	first.Close()
 	second := connect()
 	var start int64 = -1
-	_, err = UploadFileWithProgress(WithCheckpoint(t.Context(), dir), second, item, "/a.bin", func(n int64) {
+	_, err = UploadFileWithProgress(WithCheckpoint(t.Context(), dir), second, item, "/tree/nested/a.bin", func(n int64) {
 		if start < 0 {
 			start = n
 		}
@@ -467,13 +472,18 @@ func TestTransferSFTPRestart(t *testing.T) {
 	}
 	target, cache := t.TempDir(), t.TempDir()
 	var received int64
-	download := WithTransferProgress(WithCheckpoint(t.Context(), cache), func(n, total int64) {
+	// The loopback SFTP client can prefetch the entire file. Stop the
+	// checkpoint writer too, so buffered reads cannot drain past the cut.
+	stream, interrupt := context.WithCancel(WithCheckpoint(t.Context(), cache))
+	defer interrupt()
+	download := WithTransferProgress(stream, func(n, total int64) {
 		received = n
 		if n >= 128<<10 {
+			interrupt()
 			second.socket.Close()
 		}
 	})
-	_, err = second.Download(download, "/a.bin", target)
+	_, err = second.Download(download, "/tree/nested/a.bin", target)
 	if err == nil || received <= 0 || received >= info.Size() {
 		t.Fatalf("network loss at %d: %v", received, err)
 	}
@@ -487,7 +497,7 @@ func TestTransferSFTPRestart(t *testing.T) {
 			start = n
 		}
 	})
-	result, err := third.Download(resume, "/a.bin", target)
+	result, err := third.Download(resume, "/tree/nested/a.bin", target)
 	if err != nil || start != received {
 		t.Fatalf("download resumed at %d, want %d: %v", start, received, err)
 	}

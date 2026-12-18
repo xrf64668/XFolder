@@ -156,3 +156,39 @@ func TestTransferWebDAVUpload(t *testing.T) {
 		})
 	}
 }
+
+func TestTransferWebDAVFolder(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "MKCOL":
+			if r.URL.Path == "/docs/空目录" {
+				w.WriteHeader(http.StatusCreated)
+				return
+			}
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		case "PROPFIND":
+			if r.Header.Get("Depth") != "0" {
+				t.Error("unexpected depth")
+			}
+			resource := ""
+			if r.URL.Path == "/docs" {
+				resource = "<collection/>"
+			}
+			w.WriteHeader(http.StatusMultiStatus)
+			fmt.Fprintf(w, `<multistatus xmlns="DAV:"><response><href>%s</href><propstat><prop><resourcetype>%s</resourcetype></prop><status>HTTP/1.1 200 OK</status></propstat></response></multistatus>`, r.URL.Path, resource)
+		default:
+			t.Errorf("unexpected request %s", r.Method)
+		}
+	}))
+	defer server.Close()
+	base, _ := url.Parse(server.URL)
+	s := &webdavSession{base: base, http: server.Client()}
+	for _, name := range []string{"/docs", "/docs/空目录"} {
+		if err := EnsureFolder(t.Context(), s, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := EnsureFolder(t.Context(), s, "/file"); err != os.ErrExist {
+		t.Fatal(err)
+	}
+}

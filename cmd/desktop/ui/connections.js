@@ -321,7 +321,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     moveButton.disabled = true;
     externalOpen.disabled = true;
     upload.textContent = view?.uniqueUpload ? "上传副本 →" : "上传 →";
-    upload.title = view && !view.writable ? "此服务器不支持安全上传" : "上传本地所选文件";
+    upload.title = view && !view.writable ? "此服务器不支持安全上传" : "上传本地所选文件或文件夹";
     download.disabled = stash.disabled = preview.disabled = true;
     edit.hidden = !view?.textEdit;
     edit.disabled = true;
@@ -337,7 +337,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   }
 
   // Keep ordinary click-to-select and directory navigation. Checkboxes are
-  // additive, as are Cmd/Ctrl clicks. Range selection skips non-files.
+  // additive, as are Cmd/Ctrl clicks. Range selection skips unsupported items.
   function multiSelect(list, entries, selected, allowed, changed) {
     let anchor;
     const controls = new Map();
@@ -387,7 +387,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
 
   function selectRemote(entries) {
     remoteSelection = entries;
-    selection = entries.length === 1 ? entries[0] : null;
+    selection = entries.length === 1 && entries[0].regular ? entries[0] : null;
     clearPreview();
     clearShare();
     download.disabled = !entries.length || !local;
@@ -401,16 +401,16 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     dialog.querySelector("[data-remote-count]").textContent = (view?.items?.length ?? 0) + " 项";
     const entries = [...(view?.items ?? [])].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
     const indices = remoteSelection.map(entry => entries.indexOf(entry));
-    const bind = multiSelect(items, entries, indices, entry => entry.regular, rows => selectRemote(rows.map(i => entries[i])));
+    const bind = multiSelect(items, entries, indices, entry => entry.regular || entry.directory, rows => selectRemote(rows.map(i => entries[i])));
     items.replaceChildren(...entries.map((entry, i) => {
       const {row, button} = fileRow(entry);
       button.disabled = !entry.regular && !entry.directory;
-      button.draggable = entry.regular;
+      button.draggable = !button.disabled;
       bind(i, row, button);
       button.addEventListener("dragstart", event => {
-        if (!entry.regular || running || !canLeaveDraft()) return event.preventDefault();
+        if (!button.draggable || running || !canLeaveDraft()) return event.preventDefault();
         const files = remoteSelection.includes(entry) ? remoteSelection : [entry];
-        remotePayload = { view, files, entry: files.length === 1 ? entry : null };
+        remotePayload = { view, files, entry: files.length === 1 && entry.regular ? entry : null };
         event.dataTransfer.effectAllowed = "copyMove";
         event.dataTransfer.setData(remoteType, entry.name);
       });
@@ -420,7 +420,9 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
         bindDrop(button, remoteType,
           () => form.elements.moveFiles.checked && view.movable && remotePayload?.view === view && remotePayload.entry,
           () => moveOnServer(view, remotePayload.entry, folder));
-        button.onclick = () => {
+        const select = button.onclick;
+        button.onclick = event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return select(event);
           if (!running && canLeaveDraft()) call(async () => setActive(await api().ListServer(folder)));
         };
       }
@@ -449,7 +451,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       const same = !reset && local?.index === target.index && local.snapshot.path === snapshot.path;
       const names = same && new Set(local.rows.map(i => local.snapshot.entries[i].name));
       const prior = new Set(target.rows);
-      const allowed = entry => !entry.directory && entry.hasInfo && !entry.symlink;
+      const allowed = entry => entry.hasInfo && !entry.symlink;
       const rows = [];
       snapshot.entries.forEach((entry, i) => {
         if (allowed(entry) && (same ? names.has(entry.name) : prior.has(i))) rows.push(i);
@@ -468,7 +470,13 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
         button.disabled = !entry.directory && !allowed(entry);
         button.draggable = allowed(entry);
         bind(i, row, button);
-        if (entry.directory) button.onclick = () => goLocal("enter", entry.name);
+        if (entry.directory) {
+          const select = button.onclick;
+          button.onclick = event => {
+            if (select && (event.metaKey || event.ctrlKey || event.shiftKey)) return select(event);
+            goLocal("enter", entry.name);
+          };
+        }
         button.addEventListener("dragstart", event => {
           if (running || !button.draggable || !canLeaveDraft()) return event.preventDefault();
           localPayload = {index: target.index, snapshot, rows: local.rows.includes(i) ? local.rows : [i]};
@@ -525,7 +533,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   bindDrop(remoteDrop, localType, () => localPayload && browser?.writable, () => uploadSelection(localPayload));
   bindDrop(remoteDrop, paneType, () => {
     const source = draggedLocalEntry();
-    return dialog.dataset.docked === "true" && browser?.writable && source?.rows.length > 0 && !source.directory;
+    return dialog.dataset.docked === "true" && browser?.writable && source?.rows.length > 0;
   }, () => {
     const source = draggedLocalEntry();
     return uploadSelection({ index: source.pane, snapshot: { revision: source.revision }, rows: source.rows });
@@ -961,13 +969,16 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     const panes = new Map();
     let changed = false;
     for (const job of jobs) {
-      if (!job.upload || job.move) panes.set(job.pane, job.local);
+      if (!job.upload || job.move) {
+        if (!panes.has(job.pane)) panes.set(job.pane, new Set());
+        panes.get(job.pane).add(job.local);
+      }
       if (connectionId !== job.connection || browser?.path !== job.directory) continue;
       browser.items ??= [];
       if (job.upload) {
         const name = job.destination.slice(job.destination.lastIndexOf("/") + 1);
         if (!browser.items.some(item => item.name === name)) {
-          browser.items.push({name, regular: true, size: job.total});
+          browser.items.push({name, directory: !!job.folder, regular: !job.folder, size: job.total});
           changed = true;
         }
       } else if (job.move) {
@@ -977,7 +988,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       }
     }
     if (changed) renderRemote(browser);
-    for (const [index, folder] of panes) await refresh(index, folder);
+    for (const [index, folders] of panes) for (const folder of folders) await refresh(index, folder);
     if (panes.size && dialog.open && !directory.hidden) renderLocal();
   }
   dialog.querySelector("[data-rclone-configure]").addEventListener("click", () => call(async () => {

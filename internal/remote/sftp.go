@@ -50,15 +50,14 @@ type Entry struct {
 }
 
 type Directory struct {
-	ShellID      string `json:"shellId,omitempty"`
-	Writable     bool   `json:"writable"`
-	UniqueUpload bool   `json:"uniqueUpload,omitempty"`
-	Movable      bool   `json:"movable,omitempty"`
-	Shareable    bool   `json:"shareable"`
-	TextEdit     bool   `json:"textEdit"`
-	Path         string `json:"path"
- "path/filepath"`
-	Items []Entry `json:"items"`
+	ShellID      string  `json:"shellId,omitempty"`
+	Writable     bool    `json:"writable"`
+	UniqueUpload bool    `json:"uniqueUpload,omitempty"`
+	Movable      bool    `json:"movable,omitempty"`
+	Shareable    bool    `json:"shareable"`
+	TextEdit     bool    `json:"textEdit"`
+	Path         string  `json:"path"`
+	Items        []Entry `json:"items"`
 }
 
 type Session struct {

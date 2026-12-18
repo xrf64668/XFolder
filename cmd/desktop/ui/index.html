@@ -861,6 +861,16 @@
         </div>
       </footer>
     </form>
+    <section class="server-progress" role="dialog" aria-labelledby="server-progress-title" aria-describedby="server-progress-name" hidden>
+      <div class="server-progress-card">
+        <span class="server-spinner" aria-hidden="true"></span>
+        <div>
+          <h2 id="server-progress-title" aria-live="polite"></h2>
+          <p id="server-progress-name" dir="auto"></p>
+        </div>
+        <button type="button" aria-label="取消连接">取消</button>
+      </div>
+    </section>
   </dialog>
   <dialog id="ssh-host-check" aria-labelledby="ssh-host-title">
     <form method="dialog">

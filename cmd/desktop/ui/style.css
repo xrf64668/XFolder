@@ -1648,6 +1648,53 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
   max-height: min(44rem, calc(100vh - var(--dialog-top-gap, 1rem) - 1rem - 2px));
   container-type: inline-size;
 }
+.server-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: .75rem;
+  background: var(--scrim);
+}
+.server-progress-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .875rem;
+  width: min(100%, 21rem);
+  padding: 1.125rem;
+  background: var(--dialog-material);
+  border: 1px solid var(--line);
+  border-radius: .9rem;
+  box-shadow: inset 0 1px 0 var(--dialog-highlight), var(--dialog-shadow);
+}
+.server-progress-card h2 { font-size: .9375rem; font-weight: 650; }
+.server-progress-card p {
+  margin: .25rem 0 0;
+  color: var(--secondary);
+  font-size: .8125rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.server-progress-card button { min-width: 3.5rem; }
+.server-progress-card button[aria-disabled="true"] { opacity: .55; cursor: progress; }
+.server-spinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: .1875rem solid var(--accent-tint);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-radius: 50%;
+  animation: server-spin .85s linear infinite;
+}
+@keyframes server-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-reduce-motion]) .server-spinner { animation: none; }
+}
+:root[data-reduce-motion="true"] .server-spinner { animation: none; }
 .server-header, .server-body, .server-footer { min-width: 0; padding-inline: var(--server-padding); }
 .server-header {
   display: flex;

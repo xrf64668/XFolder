@@ -90,6 +90,48 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
     dock.focus();
   });
 
+  // Limit the overlay to the server panel so a docked connection leaves local panes usable.
+  const progress = dialog.querySelector(".server-progress");
+  const progressTitle = progress.querySelector("h2");
+  const progressName = progress.querySelector("p");
+  const cancelConnection = progress.querySelector("button");
+  const cancelled = Symbol("connection cancelled");
+  let cancelRequest;
+
+  function cancelPendingConnection() {
+    if (progress.hidden || cancelRequest) return;
+    progressTitle.textContent = "正在取消…";
+    cancelConnection.setAttribute("aria-disabled", "true");
+    cancelRequest = api().CancelOperation().catch(() => false);
+  }
+  cancelConnection.addEventListener("click", cancelPendingConnection);
+  progress.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    cancelPendingConnection();
+  });
+
+  async function withConnectionProgress(title, name, task) {
+    const previous = document.activeElement;
+    progressTitle.textContent = title;
+    progressName.textContent = progressName.title = name;
+    form.inert = true;
+    progress.hidden = false;
+    cancelConnection.focus({ preventScroll: true });
+    try {
+      return await task();
+    } catch (error) {
+      if (cancelRequest && await cancelRequest) throw cancelled;
+      throw error;
+    } finally {
+      cancelRequest = undefined;
+      cancelConnection.removeAttribute("aria-disabled");
+      progress.hidden = true;
+      form.inert = false;
+      if (form.contains(previous)) previous.focus({ preventScroll: true });
+    }
+  }
+
   function report(message, error = false) {
     status.textContent = message;
     status.hidden = !message;
@@ -168,11 +210,11 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
       report("请输入 " + profile.name + " 的登录密码。");
       return;
     }
-    report("正在连接 " + profile.name + "…");
     try {
-      activate(await api().ConnectSavedServer(profile));
+      activate(await withConnectionProgress("正在连接…", profile.name, () => api().ConnectSavedServer(profile)));
       report("已连接");
     } catch (error) {
+      if (error === cancelled) throw error;
       showPage("settings");
       if (!form.querySelector(".server-password").hidden) form.elements.secret.focus();
       throw error;
@@ -730,9 +772,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
     }
     editor.inert = true;
     try {
-      report("正在获取主机指纹…");
-      const digest = await api().SFTPHostFingerprint(profile.host, profile.port);
-      report("");
+      const digest = await withConnectionProgress("正在获取主机指纹…", profile.host,
+        () => api().SFTPHostFingerprint(profile.host, profile.port));
       const prompt = document.getElementById("ssh-host-check");
       prompt.querySelector("p").textContent = profile.host + " · 端口 " + profile.port;
       prompt.querySelector("code").textContent = digest;
@@ -790,22 +831,25 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
     if (running) return;
     running = true;
     report("");
-    dialog.setAttribute("aria-busy", "true");
+    form.setAttribute("aria-busy", "true");
     close.textContent = "取消操作";
     dismissButton.title = "取消操作";
     dismissButton.setAttribute("aria-label", dismissButton.title);
     try { await task(); }
-    catch (error) { report(String(error?.message ?? error), true); }
-    finally {
+    catch (error) {
+      if (error === cancelled) report("已取消连接");
+      else report(String(error?.message ?? error), true);
+    } finally {
       running = false;
-      dialog.removeAttribute("aria-busy");
+      form.removeAttribute("aria-busy");
       close.textContent = dialog.dataset.serverPage === "edit" ? "取消" : "关闭";
       dismissButton.title = "关闭";
       dismissButton.setAttribute("aria-label", dismissButton.title);
     }
   }
   async function dismiss() {
-    if (running) await api().CancelOperation().catch(() => {});
+    if (!progress.hidden) cancelPendingConnection();
+    else if (running) await api().CancelOperation().catch(() => {});
     else if (dialog.dataset.serverPage === "edit") await call(showConnections);
     else if (canLeaveDraft()) dialog.close();
   }
@@ -855,21 +899,17 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
       const secret = form.elements.secret.value;
       retryPassword = profile.protocol === "sftp" && profile.auth === "password" && Boolean(secret);
       if (!retryPassword) form.elements.secret.value = "";
-      editor.inert = true;
-      try {
-        const result = await api().ConnectAndSaveServer(selected, profile, remember, secret);
-        retryPassword = false;
-        form.elements.secret.value = "";
-        if (result.profiles) {
-          saved = result.profiles;
-          fillName(result.view.name);
-        }
-        activate(result.view);
-        if (result.profiles) profilesChanged(saved);
-        report(result.warning || (result.profiles ? "已连接并保存服务器配置" : "已连接"), Boolean(result.warning));
-      } finally {
-        editor.inert = false;
+      const result = await withConnectionProgress("正在连接…", profile.name || profile.host,
+        () => api().ConnectAndSaveServer(selected, profile, remember, secret));
+      retryPassword = false;
+      form.elements.secret.value = "";
+      if (result.profiles) {
+        saved = result.profiles;
+        fillName(result.view.name);
       }
+      activate(result.view);
+      if (result.profiles) profilesChanged(saved);
+      report(result.warning || (result.profiles ? "已连接并保存服务器配置" : "已连接"), Boolean(result.warning));
     });
   });
   reconnect.addEventListener("click", () => call(async () => {
@@ -885,11 +925,9 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
     if (!await checkFingerprint(profile)) return;
     connectionChange++;
     startupError = "";
-    editor.inert = true;
-    save.disabled = reconnect.disabled = true;
-    report("正在重新连接…");
     try {
-      const result = await api().SaveAndReconnectServer(liveEdit, profile, remember, secret);
+      const result = await withConnectionProgress("正在重新连接…", profile.name || profile.host,
+        () => api().SaveAndReconnectServer(liveEdit, profile, remember, secret));
       shell.disconnect(liveEdit.id);
       saved = result.profiles;
       fillName(result.view.name);
@@ -898,8 +936,6 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
       const draftNote = result.draft ? "本地草稿保留在 " + result.draft : "";
       report(["已保存并重新连接", draftNote, result.warning].filter(Boolean).join("。"), Boolean(result.warning));
     } finally {
-      editor.inert = false;
-      save.disabled = reconnect.disabled = false;
       form.elements.secret.value = "";
     }
   }));
@@ -1105,13 +1141,14 @@ function bindServers(dialog, { active, refresh, navigateLocal, profilesChanged, 
         showPage("connections");
         dialog.showModal();
       }
-      report("正在连接 " + job.server + "…");
       try {
-        const view = await api().ReconnectTransferServer(job.id);
+        const view = await withConnectionProgress("正在重新连接…", job.server,
+          () => api().ReconnectTransferServer(job.id));
         fillName(view.name);
         activate(view);
         report("");
       } catch (error) {
+        if (error === cancelled) throw error;
         const panel = await showConnections();
         if (panel) {
           const saved = panel.saved.find(item => item.profile.name === job.server);

@@ -1,5 +1,9 @@
 # XFolder 更新记录
 
+## v0.7.75
+
+- 暂停意见反馈功能，移除桌面端侧栏和菜单中的反馈入口。旧版反馈服务已关闭。
+
 ## v0.7.74
 
 - 免登录反馈支持专用域名 xfolder-feedback.ryanxie.dpdns.org。客户端无法访问 GitHub 配置时，仍可使用预置的 Cloudflare 服务地址。

@@ -8,12 +8,6 @@
 
 桌面端可查看当前版本、最新正式版本和更新说明。macOS 从主窗口的系统菜单「帮助 → 检查更新」进入，自 v0.7.7 起可选择「安装并重启」。XFolder 会校验下载包及应用签名，并在原安装位置替换应用，工作区和设置会在重启后恢复。安装目录需要可写。早期版本可通过 DMG 升级到支持应用内更新的版本。Windows 和 Linux 从「更多命令 → 检查更新」打开，并可下载对应的安装包。
 
-## 意见反馈
-
-在桌面端侧栏点「意见反馈」，选择「报告问题」或「功能建议」，填写标题和内容后提交。服务启用后，无需登录即可由 Cloudflare Worker 在 [GitHub Issues](https://github.com/xrf64668/XFolder/issues) 创建公开反馈，返回的编号可用来跟进。请移除敏感信息，可取消附上版本、系统和架构。
-
-维护者请按 [Cloudflare Workers 部署指南](feedback/README.md) 部署 Worker 并设置密钥。
-
 ## 构建与发布
 
 每次优化完成后提交代码并推送到 `main`，GitHub Actions 会重新构建各平台安装包，可在对应运行的 Artifacts 中下载。发布新版本时，更新 `cmd/desktop/VERSION` 和 [CHANGELOG.md](CHANGELOG.md) 中对应的 `## vX.Y.Z` 节，再推送到 `main`。版本文件变更、推送匹配版本的 `vX.Y.Z` 标签，或在手动运行时勾选 `publish`，都会将构建结果和校验文件发布到 GitHub Releases。[构建与发布工作流](https://github.com/xrf64668/XFolder/actions/workflows/release.yml)

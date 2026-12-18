@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
-
 	"xfolder/internal/fileops"
 	"xfolder/internal/remote"
 )
@@ -242,10 +240,10 @@ func (b *Browser) saveAndReconnectServer(edit serverProfileEdit, profile remote.
 	defer b.settingsMu.Unlock()
 	b.mu.Lock()
 	stale := generation != b.remoteGeneration || ctx.Err() != nil
-	uploading := b.upload != nil && b.upload.connection == edit.ID
+	transferring := b.hasTransfersLocked(edit.ID)
 	b.mu.Unlock()
-	if uploading {
-		return reconnectResult{}, errors.New("请先完成或取消这台服务器的上传")
+	if transferring {
+		return reconnectResult{}, errors.New("请先完成或取消这台服务器的传输")
 	}
 	if stale {
 		return reconnectResult{}, context.Canceled
@@ -389,9 +387,7 @@ func (b *Browser) DisconnectServer(id string) string {
 		return ""
 	}
 	conn := b.connections[index]
-	if b.upload != nil && b.upload.connection == id {
-		b.upload.cancel()
-	}
+	b.cancelTransfersLocked(id)
 	// A server may be unreachable. Keep external edits accessible even then.
 	var draft string
 	if conn.external != nil {
@@ -415,9 +411,7 @@ func (b *Browser) closeServers() {
 		b.remoteStartup()
 		b.remoteStartup = nil
 	}
-	if b.upload != nil {
-		b.upload.cancel()
-	}
+	b.cancelTransfersLocked("")
 	connections := b.connections
 	b.connections, b.remote = nil, nil
 	b.remoteText, b.remoteTextToken = nil, ""
@@ -593,78 +587,6 @@ func (b *Browser) UploadServer(directory string, pane int, revision uint64, row 
 
 func (b *Browser) UploadPaneToServer(directory string, pane int, revision uint64, row int, move bool) (string, error) {
 	return b.UploadServerFile("", "", directory, pane, revision, row, move)
-}
-
-type serverUpload struct {
-	id, connection string
-	cancel         context.CancelFunc
-}
-
-func (b *Browser) CancelServerUpload(id string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.upload == nil || b.upload.id != id {
-		return false
-	}
-	b.upload.cancel()
-	return true
-}
-
-// UploadServerFile pins the destination before doing I/O. Browsing and other
-// foreground operations own a separate cancellation slot.
-func (b *Browser) UploadServerFile(id, connection, directory string, pane int, revision uint64, row int, move bool) (string, error) {
-	if !path.IsAbs(directory) {
-		return "", errors.New("remote destination must be absolute")
-	}
-	b.mu.Lock()
-	if b.upload != nil || b.installing || b.restartUpdate != nil {
-		b.mu.Unlock()
-		return "", errors.New("已有上传或更新任务正在进行")
-	}
-	conn := b.remote
-	if conn == nil || (connection != "" && (conn.id != connection || conn.path != directory)) {
-		b.mu.Unlock()
-		return "", errors.New("服务器或目标目录已变更，请重新选择")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	b.upload = &serverUpload{id: id, connection: conn.id, cancel: cancel}
-	b.mu.Unlock()
-	defer func() {
-		cancel()
-		b.mu.Lock()
-		b.upload = nil
-		b.mu.Unlock()
-	}()
-	source, info, err := b.workspace.SelectedPath(pane, revision, row)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("only regular files can be uploaded")
-	}
-	destination := path.Join(directory, filepath.Base(source))
-	var last time.Time
-	progress := func(sent int64) {
-		if b.ctx == nil || id == "" || (sent != 0 && sent != info.Size() && time.Since(last) < 120*time.Millisecond) {
-			return
-		}
-		last = time.Now()
-		wailsruntime.EventsEmit(b.ctx, "xfolder:server-upload", id, filepath.Base(source), sent, info.Size())
-	}
-	progress(0)
-	location, err := remote.UploadFileWithProgress(ctx, conn.session, fileops.LocalItem{Path: source, Info: info}, destination, progress)
-	if err != nil || !move {
-		return location, err
-	}
-	stored, err := fileops.Run(ctx, fileops.Request{Action: fileops.Remove, SourceDir: filepath.Dir(source),
-		Name: filepath.Base(source), SourceInfo: info})
-	if stored.RecoveryPath != "" {
-		err = errors.Join(err, b.workspace.RecordRecoveries([]string{stored.RecoveryPath}))
-	}
-	if err != nil {
-		return location, fmt.Errorf("已复制至 %s，本地原件处理失败：%w", location, err)
-	}
-	return location, nil
 }
 
 func (b *Browser) OpenRcloneConfiguration(config, executable string) error {

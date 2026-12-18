@@ -271,6 +271,10 @@ func authentication(ctx context.Context, profile Profile, secret string) (ssh.Au
 func (s *Session) Close() error { return s.transport.Close() }
 
 func (s *Session) cancelWith(ctx context.Context) func() {
+	// Background jobs share this socket with other files, browsing and Shell.
+	if transferProgress(ctx) != nil {
+		return func() {}
+	}
 	stop := context.AfterFunc(ctx, func() { _ = s.socket.Close() })
 	_ = s.socket.SetDeadline(time.Now().Add(5 * time.Minute))
 	return func() {
@@ -318,7 +322,7 @@ func (s *Session) Download(ctx context.Context, source, target string) (fileops.
 	}
 	defer input.Close()
 	return fileops.ReceiveFile(ctx, target, path.Base(source), func(output *os.File) error {
-		size, err := io.Copy(output, input)
+		size, err := io.Copy(downloadOutput(ctx, output, 0, info.Size()), input)
 		if err != nil {
 			return err
 		}

@@ -91,10 +91,10 @@ func (b *Browser) InstallUpdate(version string) error {
 		return errors.New("请等当前文件操作完成后再安装更新。")
 	}
 	b.mu.Lock()
-	if b.upload != nil {
+	if b.hasTransfersLocked("") {
 		b.mu.Unlock()
 		finish()
-		return errors.New("请等上传完成后再安装更新。")
+		return errors.New("请等传输完成后再安装更新。")
 	}
 	b.installing = true
 	b.mu.Unlock()

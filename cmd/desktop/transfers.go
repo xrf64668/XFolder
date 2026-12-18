@@ -1,0 +1,343 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"xfolder/internal/fileops"
+	"xfolder/internal/remote"
+)
+
+const maxParallelTransfers = 3
+
+type transferRequest struct {
+	Connection string         `json:"connection"`
+	Directory  string         `json:"directory"`
+	Pane       int            `json:"pane"`
+	Revision   uint64         `json:"revision"`
+	Move       bool           `json:"move"`
+	Rows       []int          `json:"rows"`
+	Files      []remote.Entry `json:"files"`
+}
+
+type transferInfo struct {
+	ID          string `json:"id"`
+	Connection  string `json:"connection"`
+	Server      string `json:"server"`
+	Directory   string `json:"directory"`
+	Pane        int    `json:"pane"`
+	Local       string `json:"local"`
+	Name        string `json:"name"`
+	Upload      bool   `json:"upload"`
+	Move        bool   `json:"move"`
+	State       string `json:"state"`
+	Bytes       int64  `json:"bytes"`
+	Total       int64  `json:"total"`
+	Speed       int64  `json:"speed"`
+	Destination string `json:"destination"`
+	Recovery    string `json:"recovery"`
+	Error       string `json:"error"`
+}
+
+// Browser.mu protects the queue and snapshots. Never hold it across I/O or a
+// pause. Each worker owns its source, destination and session until it exits.
+type transferJob struct {
+	transferInfo
+	session   remote.FileSession
+	source    fileops.LocalItem
+	cancel    context.CancelFunc
+	gate      chan struct{}
+	sampled   time.Time
+	lastBytes int64
+	done      chan struct{}
+	err       error
+}
+
+func (j *transferJob) finished() bool {
+	return j.State == "done" || j.State == "failed" || j.State == "cancelled"
+}
+
+func (b *Browser) hasTransfersLocked(connection string) bool {
+	return slices.ContainsFunc(b.transfers, func(j *transferJob) bool {
+		return !j.finished() && (connection == "" || j.Connection == connection)
+	})
+}
+
+func (b *Browser) ServerTransfers() []transferInfo {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]transferInfo, 0, len(b.transfers))
+	now := time.Now()
+	for _, j := range b.transfers {
+		if elapsed := now.Sub(j.sampled); j.State == "running" && elapsed >= 300*time.Millisecond {
+			j.Speed = int64(float64(j.Bytes-j.lastBytes) / elapsed.Seconds())
+			j.sampled, j.lastBytes = now, j.Bytes
+		}
+		out = append(out, j.transferInfo)
+	}
+	return out
+}
+
+func (b *Browser) StartServerTransfers(req transferRequest) error {
+	if req.Connection == "" {
+		return errors.New("请选择服务器")
+	}
+	return b.enqueueTransfers(req, nil)
+}
+
+func (b *Browser) enqueueTransfers(req transferRequest, single *transferJob) error {
+	if !path.IsAbs(req.Directory) || strings.ContainsRune(req.Directory, 0) || (len(req.Rows) == 0) == (len(req.Files) == 0) {
+		return errors.New("请选择要传输的文件和目录")
+	}
+	local, err := b.workspace.PanePath(req.Pane, req.Revision)
+	if err != nil {
+		return err
+	}
+	var batch []*transferJob
+	seen := make(map[string]bool)
+	add := func(name string, size int64, source fileops.LocalItem) error {
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") || seen[name] {
+			return errors.New("文件名无效或重复")
+		}
+		seen[name] = true
+		j := single
+		if j == nil {
+			j = &transferJob{}
+		}
+		if j.ID == "" {
+			j.ID = rand.Text()
+		}
+		j.Name, j.Total, j.source = name, size, source
+		j.Upload, j.Move, j.State = source.Info != nil, req.Move, "queued"
+		j.Directory, j.Local, j.Pane = req.Directory, local, req.Pane
+		batch = append(batch, j)
+		return nil
+	}
+	for _, row := range req.Rows {
+		source, info, err := b.workspace.SelectedPath(req.Pane, req.Revision, row)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("只能上传普通文件")
+		}
+		if err := add(filepath.Base(source), info.Size(), fileops.LocalItem{Path: source, Info: info}); err != nil {
+			return err
+		}
+	}
+	for _, file := range req.Files {
+		if !file.Regular || file.Directory {
+			return errors.New("只能下载普通文件")
+		}
+		if err := add(file.Name, file.Size, fileops.LocalItem{}); err != nil {
+			return err
+		}
+	}
+	// Serialize acceptance with the final check and swap in SaveAndReconnectServer.
+	b.settingsMu.Lock()
+	defer b.settingsMu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	conn := b.remote
+	if conn == nil || (req.Connection != "" && (conn.id != req.Connection || conn.path != req.Directory)) {
+		return errors.New("服务器或目标目录已变更，请重新选择")
+	}
+	if b.installing || b.restartUpdate != nil {
+		return errors.New("正在安装更新")
+	}
+	if req.Move && len(req.Files) > 0 && !remote.CanMove(conn.session) {
+		return errors.New("此服务器不支持将原件移至恢复区")
+	}
+	for _, j := range batch {
+		j.session, j.Connection, j.Server = conn.session, conn.id, conn.profile.Name
+	}
+	b.transfers = append(b.transfers, batch...)
+	b.scheduleTransfersLocked()
+	return nil
+}
+
+func (b *Browser) scheduleTransfersLocked() {
+	slots := maxParallelTransfers
+	for _, j := range b.transfers {
+		if j.cancel != nil && j.gate == nil {
+			slots--
+		}
+	}
+	for _, j := range b.transfers {
+		if slots <= 0 {
+			break
+		}
+		if j.State != "queued" {
+			continue
+		}
+		slots--
+		j.State, j.sampled, j.lastBytes = "running", time.Now(), j.Bytes
+		if j.gate != nil {
+			close(j.gate)
+			j.gate = nil
+			continue
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		j.cancel = cancel
+		go b.runTransfer(ctx, j)
+	}
+}
+
+func (b *Browser) runTransfer(ctx context.Context, j *transferJob) {
+	firstDownload := true
+	progress := func(n, total int64) {
+		b.mu.Lock()
+		// A resumed WebDAV download may already have a local checkpoint.
+		if firstDownload && !j.Upload && total >= 0 {
+			firstDownload = false
+			j.lastBytes = n
+		}
+		j.Bytes = n
+		if total >= 0 {
+			j.Total = total
+		}
+		for j.State == "paused" || j.State == "queued" {
+			gate := make(chan struct{})
+			j.gate = gate
+			b.scheduleTransfersLocked()
+			b.mu.Unlock()
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return
+			}
+			b.mu.Lock()
+		}
+		b.mu.Unlock()
+	}
+	ctx = remote.WithTransferProgress(ctx, progress)
+	progress(0, -1)
+	result, err := b.copyTransfer(ctx, j, func(n int64) { progress(n, -1) })
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	j.Destination, j.Recovery = result.Destination, result.RecoveryPath
+	j.finish(err)
+	b.scheduleTransfersLocked()
+}
+
+func (b *Browser) copyTransfer(ctx context.Context, j *transferJob, progress func(int64)) (fileops.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return fileops.Result{}, err
+	}
+	remotePath := path.Join(j.Directory, j.Name)
+	if !j.Upload {
+		result, err := remote.DownloadFile(ctx, j.session, remotePath, j.Local, filepath.Join(b.workspace.StateDirectory(), "server-downloads"))
+		if err == nil && j.Move {
+			result.RecoveryPath, err = remote.RetainRemoteFile(ctx, j.session, remotePath)
+		}
+		return result, err
+	}
+	location, err := remote.UploadFileWithProgress(ctx, j.session, j.source, remotePath, progress)
+	result := fileops.Result{Destination: location}
+	if err != nil || !j.Move {
+		return result, err
+	}
+	stored, err := fileops.Run(ctx, fileops.Request{Action: fileops.Remove, SourceDir: filepath.Dir(j.source.Path), Name: j.Name, SourceInfo: j.source.Info})
+	result.RecoveryPath = stored.RecoveryPath
+	if stored.RecoveryPath != "" {
+		err = errors.Join(err, b.workspace.RecordRecoveries([]string{stored.RecoveryPath}))
+	}
+	if err != nil {
+		return result, fmt.Errorf("已复制至 %s，本地原件处理失败：%w", location, err)
+	}
+	return result, nil
+}
+
+func (j *transferJob) finish(err error) {
+	switch {
+	case err == nil:
+		j.State, j.Total = "done", j.Bytes
+	case j.State == "cancelling" || errors.Is(err, context.Canceled):
+		j.State = "cancelled"
+	default:
+		j.State = "failed"
+	}
+	if err != nil {
+		j.Error = err.Error()
+	}
+	if j.cancel != nil {
+		j.cancel()
+	}
+	j.Speed, j.cancel, j.gate, j.session, j.source = 0, nil, nil, nil, fileops.LocalItem{}
+	if j.done != nil {
+		j.err = err
+		close(j.done)
+	}
+}
+
+func (j *transferJob) stop() {
+	if j.cancel == nil {
+		j.finish(context.Canceled)
+	} else {
+		j.State, j.Speed = "cancelling", 0
+		j.cancel()
+	}
+}
+
+func (b *Browser) cancelTransfersLocked(connection string) {
+	for _, j := range b.transfers {
+		if !j.finished() && (connection == "" || j.Connection == connection) {
+			j.stop()
+		}
+	}
+}
+
+func (b *Browser) ControlServerTransfer(id, action string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if action == "clear" {
+		b.transfers = slices.DeleteFunc(b.transfers, (*transferJob).finished)
+		return nil
+	}
+	for _, j := range b.transfers {
+		if j.ID != id || j.finished() {
+			continue
+		}
+		switch {
+		case action == "pause" && (j.State == "queued" || j.State == "running"):
+			j.State, j.Speed = "paused", 0
+		case action == "resume" && j.State == "paused":
+			// A pause requested between chunks may not have reached the gate yet.
+			if j.cancel != nil && j.gate == nil {
+				j.State, j.sampled, j.lastBytes = "running", time.Now(), j.Bytes
+			} else {
+				j.State = "queued"
+			}
+		case action == "cancel":
+			j.stop()
+		default:
+			return errors.New("任务状态已改变")
+		}
+		b.scheduleTransfersLocked()
+		return nil
+	}
+	return errors.New("传输任务已结束")
+}
+
+// Keep the single-file desktop API on the same scheduler.
+func (b *Browser) UploadServerFile(id, connection, directory string, pane int, revision uint64, row int, move bool) (string, error) {
+	j := &transferJob{done: make(chan struct{})}
+	j.ID = id
+	err := b.enqueueTransfers(transferRequest{Connection: connection, Directory: directory, Pane: pane, Revision: revision, Rows: []int{row}, Move: move}, j)
+	if err != nil {
+		return "", err
+	}
+	<-j.done
+	return j.Destination, j.err
+}
+
+func (b *Browser) CancelServerUpload(id string) bool {
+	return b.ControlServerTransfer(id, "cancel") == nil
+}

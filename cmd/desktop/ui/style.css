@@ -1875,35 +1875,69 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 #servers[data-files="true"] .server-header { padding-block: .5rem; }
 #servers[data-files="true"] .server-header h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #servers[data-files="true"] .server-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding-block: .35rem; }
-.upload-status {
-  display: flex; align-items: center; gap: .625rem; min-width: 0; color: var(--secondary);
-  font-size: .75rem; font-variant-numeric: tabular-nums;
+#servers .server-files .library-list input[type="checkbox"] {
+  flex: none; width: .875rem; height: .875rem; margin: 0 .125rem; accent-color: var(--action);
 }
-.upload-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); }
-.upload-status.error .upload-name { color: var(--error); }
-.upload-status progress {
-  appearance: none; -webkit-appearance: none; min-width: 3rem; flex: 1;
-  height: .375rem; border: 0; border-radius: 1rem; background: var(--strong-line); overflow: hidden;
+#servers .server-files li:not(:has(input)) { padding-inline-start: 1.375rem; }
+.transfer-panel {
+  flex: 1 1 100%; min-width: 0; container-type: inline-size;
+  color: var(--secondary); font-size: .75rem; font-variant-numeric: tabular-nums;
 }
-.upload-status progress::-webkit-progress-bar { background: transparent; }
-.upload-status progress::-webkit-progress-value { border-radius: 1rem; background: var(--action); }
-.upload-status progress::-moz-progress-bar { border-radius: 1rem; background: var(--action); }
-.upload-status .upload-value, .upload-status button { flex: none; white-space: nowrap; }
-.upload-status button { margin-inline-start: auto; }
-.server-footer .upload-status { flex-basis: 100%; margin-bottom: .4rem; }
-.server-footer .upload-name { max-width: 42%; }
-.server-footer .upload-status:has(progress[hidden]) .upload-name { max-width: none; white-space: normal; overflow-wrap: anywhere; max-height: 4rem; overflow: auto; }
-.workspace-status .upload-status { flex: 1 1 22rem; max-width: 38rem; margin: 0 auto; padding-inline: .5rem; }
-.workspace-status .upload-name { flex: 1; }
-.workspace-status .upload-status button {
-  color: var(--accent); background: transparent; border: none; border-radius: .35rem; padding: .25rem;
+.transfer-toolbar, .transfer-controls, .transfer-track > div {
+  display: flex; align-items: center; gap: .5rem;
 }
-.workspace-status .upload-status button:hover { background: var(--hover); }
-.workspace-status[hidden]:has(.upload-status:not([hidden])) { display: flex !important; }
-.workspace-status[hidden] > :not(.upload-status) { display: none; }
-@container (max-width: 35rem) {
-  .server-footer .upload-status { flex-wrap: wrap; gap: .3rem .5rem; }
-  .server-footer .upload-name { flex-basis: 100%; max-width: 100%; }
+.transfer-toolbar { min-height: 1.75rem; }
+.transfer-summary, .transfer-file > *, .transfer-bytes {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.transfer-summary { flex: 1; }
+.transfer-panel button, #servers .transfer-panel button:not(.library-item) {
+  border: 0; background: transparent; color: var(--accent); padding: .25rem .4rem;
+  border-radius: .375rem; min-height: 1.625rem; font-size: .75rem; font-weight: 500; white-space: nowrap;
+}
+.transfer-panel button:hover { background: var(--hover); }
+.transfer-panel button[aria-expanded], #servers .transfer-panel button[aria-expanded] { font-weight: 600; color: var(--ink); }
+.transfer-panel button[aria-expanded]::before {
+  content: ""; display: inline-block; width: .4rem; height: .4rem; margin: 0 .55rem .1rem .1rem;
+  border: solid var(--secondary); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.transfer-panel button[aria-expanded=true]::before { transform: translateY(-.1rem) rotate(45deg); }
+#transfer-list {
+  list-style: none; max-height: min(14rem, 27vh); margin: .25rem 0; padding: 0 .65rem;
+  border: 1px solid var(--line); border-radius: .625rem; overflow: auto; background: var(--panel); overscroll-behavior: contain;
+}
+#transfer-list li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(16rem, 40%) 6rem;
+  align-items: center; gap: .25rem .8rem; padding: .45rem 0;
+}
+#transfer-list li + li { border-top: 1px solid var(--row-line); }
+.transfer-direction { color: var(--accent); font-weight: 500; }
+.transfer-file > * { display: block; }
+.transfer-file strong { font-size: .8125rem; font-weight: 550; color: var(--ink); }
+.transfer-file small { margin-top: .1rem; font-size: .71875rem; }
+.transfer-track > div { justify-content: space-between; margin-bottom: .3rem; }
+.transfer-state { color: var(--ink); white-space: nowrap; }
+.transfer-controls { justify-content: end; gap: .25rem; }
+#transfer-list button[data-action=cancel] { color: var(--secondary); }
+#transfer-list button[data-action=cancel]:hover, [data-state=failed] :is(.transfer-state, .transfer-detail) { color: var(--error); }
+.transfer-detail { grid-column: 2 / -1; overflow-wrap: anywhere; user-select: text; }
+.transfer-detail:empty { display: none; }
+.transfer-track progress {
+  display: block; appearance: none; -webkit-appearance: none; width: 100%; height: .3125rem;
+  border: 0; border-radius: 1rem; background: var(--strong-line); overflow: hidden;
+}
+#transfer-list li:not([data-state=running],[data-state=done]) { --progress-color: var(--secondary); }
+.transfer-track progress::-webkit-progress-bar { background: transparent; }
+.transfer-track progress::-webkit-progress-value { border-radius: 1rem; background: var(--progress-color, var(--action)); }
+.transfer-track progress::-moz-progress-bar { border-radius: 1rem; background: var(--progress-color, var(--action)); }
+.workspace-status .transfer-panel { flex: 1 1 16rem; max-width: 42rem; }
+.workspace-status[hidden]:has(.transfer-panel:not([hidden])) { display: flex !important; }
+.workspace-status[hidden] > :not(.transfer-panel) { display: none; }
+@container (max-width: 39rem) {
+  #transfer-list li { grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem .5rem; }
+  .transfer-track, .transfer-detail { grid-column: 1 / -1; }
+  .transfer-controls { grid-row: 1; grid-column: 3; }
+  .transfer-track > div { font-size: .6875rem; flex-wrap: wrap; gap: .125rem; }
 }
 #servers[data-files="true"] .server-footer .dialog-actions { margin-left: auto; }
 #servers[data-files="true"] .server-footer .operation-feedback { margin: 0; padding-block: .3rem; }

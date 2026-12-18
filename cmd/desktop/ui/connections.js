@@ -71,13 +71,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   let connectionChange = 0;
   let startupError = "";
   let draft;
-  let uploadTask;
-  let uploadSequence = 0;
-  const uploadStatus = dialog.querySelector(".upload-status");
-  const uploadName = uploadStatus.querySelector(".upload-name");
-  const uploadValue = uploadStatus.querySelector(".upload-value");
-  const meter = uploadStatus.querySelector("progress");
-  const cancelUpload = uploadStatus.querySelector("button");
+  let remoteSelection = [];
+  const transfers = bindServerTransfers(dialog.querySelector(".transfer-panel"), api, transfersCompleted);
   const serverFooter = dialog.querySelector(".server-footer");
   const workspaceStatus = document.querySelector(".workspace-status");
 
@@ -149,7 +144,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     setActive(result.directory, result.name, show);
   }
   async function disconnect(id) {
-    if (!canLeaveDraft() || uploadingTo(id)) return;
+    if (!canLeaveDraft() || transferring(id)) return;
     connectionChange++;
     const draftPath = await api().DisconnectServer(id);
     shell.disconnect(id);
@@ -314,7 +309,9 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     browser = view;
     connectedName = view ? name : "";
     path.value = view?.path ?? "";
+    remoteSelection = [];
     selection = null;
+    download.textContent = "← 下载";
     clearPreview();
     clearDraft();
     clearShare();
@@ -338,47 +335,103 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     }
   }
 
+  // Keep ordinary click-to-select and directory navigation. Checkboxes are
+  // additive, as are Cmd/Ctrl clicks. Range selection skips non-files.
+  function multiSelect(list, entries, selected, allowed, changed) {
+    let anchor;
+    const controls = new Map();
+    const chosen = new Set(selected);
+    function sync() {
+      for (const [i, {box, button}] of controls) {
+        box.checked = chosen.has(i);
+        button.setAttribute("aria-pressed", String(box.checked));
+      }
+      changed([...controls.keys()].filter(i => chosen.has(i)));
+    }
+    list.onkeydown = event => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "a") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (running || !canLeaveDraft()) return;
+      for (const i of controls.keys()) chosen.add(i);
+      sync();
+    };
+    return (i, row, button) => {
+      if (!allowed(entries[i])) return;
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("aria-label", "选择 " + entries[i].name);
+      row.prepend(box);
+      controls.set(i, {box, button});
+      box.checked = chosen.has(i);
+      button.setAttribute("aria-pressed", String(box.checked));
+      function select(event) {
+        if (running || !canLeaveDraft()) return event.preventDefault();
+        const additive = event.currentTarget === box || event.metaKey || event.ctrlKey;
+        if (!additive) chosen.clear();
+        if (event.shiftKey && anchor != null) {
+          for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) {
+            if (controls.has(k)) chosen.add(k);
+          }
+        } else {
+          if (chosen.has(i)) chosen.delete(i);
+          else chosen.add(i);
+          anchor = i;
+        }
+        sync();
+      }
+      button.onclick = box.onclick = select;
+    };
+  }
+
+  function selectRemote(entries) {
+    remoteSelection = entries;
+    selection = entries.length === 1 ? entries[0] : null;
+    clearPreview();
+    clearShare();
+    download.disabled = !entries.length || !local;
+    download.textContent = "← 下载" + (entries.length > 1 ? " (" + entries.length + ")" : "");
+    stash.disabled = preview.disabled = edit.disabled = moveButton.disabled = externalOpen.disabled = !selection;
+    updateCopyControls();
+  }
+
   function renderRemote(view) {
     const top = items.scrollTop;
     dialog.querySelector("[data-remote-count]").textContent = (view?.items?.length ?? 0) + " 项";
     const entries = [...(view?.items ?? [])].sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name));
-    items.replaceChildren(...entries.map(entry => {
+    const indices = remoteSelection.map(entry => entries.indexOf(entry));
+    const bind = multiSelect(items, entries, indices, entry => entry.regular, rows => selectRemote(rows.map(i => entries[i])));
+    items.replaceChildren(...entries.map((entry, i) => {
       const {row, button} = fileRow(entry);
       button.disabled = !entry.regular && !entry.directory;
       button.draggable = entry.regular;
-      if (entry === selection) button.setAttribute("aria-pressed", "true");
+      bind(i, row, button);
       button.addEventListener("dragstart", event => {
-        if (!entry.regular || running || !canLeaveDraft()) {
-          event.preventDefault();
-          return;
-        }
-        remotePayload = { view, entry };
+        if (!entry.regular || running || !canLeaveDraft()) return event.preventDefault();
+        const files = remoteSelection.includes(entry) ? remoteSelection : [entry];
+        remotePayload = { view, files, entry: files.length === 1 ? entry : null };
         event.dataTransfer.effectAllowed = "copyMove";
         event.dataTransfer.setData(remoteType, entry.name);
       });
       button.addEventListener("dragend", () => { remotePayload = null; });
-      if (entry.directory) bindDrop(button, remoteType,
-        () => form.elements.moveFiles.checked && view.movable && remotePayload?.view === view,
-        () => moveOnServer(view, remotePayload.entry, view.path.replace(/\/$/, "") + "/" + entry.name));
-      button.addEventListener("click", () => {
-        if (running || !canLeaveDraft()) return;
-        if (entry.directory) {
-          call(async () => setActive(await api().ListServer(view.path.replace(/\/$/, "") + "/" + entry.name)));
-        } else {
-          clearPreview();
-          selection = entry;
-          clearShare();
-          items.querySelectorAll("button").forEach(other => other.setAttribute("aria-pressed", String(other === button)));
-          download.disabled = stash.disabled = preview.disabled = false;
-          edit.disabled = false;
-          moveButton.disabled = false;
-          externalOpen.disabled = false;
-          updateCopyControls();
-        }
-      });
+      if (entry.directory) {
+        const folder = view.path.replace(/\/$/, "") + "/" + entry.name;
+        bindDrop(button, remoteType,
+          () => form.elements.moveFiles.checked && view.movable && remotePayload?.view === view && remotePayload.entry,
+          () => moveOnServer(view, remotePayload.entry, folder));
+        button.onclick = () => {
+          if (!running && canLeaveDraft()) call(async () => setActive(await api().ListServer(folder)));
+        };
+      }
       return row;
     }));
     items.scrollTop = top;
+  }
+
+  function updateUpload() {
+    const count = local?.rows.length || 0;
+    upload.disabled = !browser?.writable || !count;
+    upload.textContent = (browser?.uniqueUpload ? "上传副本" : "上传") + (count > 1 ? " (" + count + ")" : "") + " →";
   }
 
   function renderLocal(reset = false) {
@@ -392,36 +445,42 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       return;
     }
     if (reset || local?.index !== target.index || local.snapshot !== snapshot) {
-      local = { index: target.index, snapshot, rows: target.rows.slice() };
+      const same = !reset && local?.index === target.index && local.snapshot.path === snapshot.path;
+      const names = same && new Set(local.rows.map(i => local.snapshot.entries[i].name));
+      const prior = new Set(target.rows);
+      const allowed = entry => !entry.directory && entry.hasInfo && !entry.symlink;
+      const rows = [];
+      snapshot.entries.forEach((entry, i) => {
+        if (allowed(entry) && (same ? names.has(entry.name) : prior.has(i))) rows.push(i);
+      });
+      local = { index: target.index, snapshot, rows };
       localPath.value = snapshot.path;
       form.querySelector("[data-local-parent]").disabled = !snapshot.canParent;
       form.querySelector("[data-local-count]").textContent = snapshot.entries.length + " 项";
+      const bind = multiSelect(localItems, snapshot.entries, rows, allowed, selected => {
+        local.rows = selected;
+        updateUpload();
+      });
+      const top = same ? localItems.scrollTop : 0;
       localItems.replaceChildren(...snapshot.entries.map((entry, i) => {
         const {row, button} = fileRow(entry);
-        button.disabled = !entry.directory && (!entry.hasInfo || entry.symlink);
-        button.draggable = !entry.directory && !button.disabled;
-        button.setAttribute("aria-pressed", String(local.rows.includes(i)));
-        button.addEventListener("click", () => {
-          if (running) return;
-          if (entry.directory) return goLocal("enter", entry.name);
-          local.rows = [i];
-          localItems.querySelectorAll('[aria-pressed="true"]').forEach(other => other.setAttribute("aria-pressed", "false"));
-          button.setAttribute("aria-pressed", "true");
-          upload.disabled = Boolean(uploadTask) || !browser?.writable;
-        });
+        button.disabled = !entry.directory && !allowed(entry);
+        button.draggable = allowed(entry);
+        bind(i, row, button);
+        if (entry.directory) button.onclick = () => goLocal("enter", entry.name);
         button.addEventListener("dragstart", event => {
           if (running || !button.draggable || !canLeaveDraft()) return event.preventDefault();
-          localPayload = {index: target.index, snapshot, rows: [i]};
+          localPayload = {index: target.index, snapshot, rows: local.rows.includes(i) ? local.rows : [i]};
           event.dataTransfer.effectAllowed = "copyMove";
           event.dataTransfer.setData(localType, entry.name);
         });
         button.addEventListener("dragend", () => { localPayload = null; });
         return row;
       }));
-      localItems.scrollTop = 0;
+      localItems.scrollTop = top;
     }
-    const selected = local.rows.length === 1 && snapshot.entries[local.rows[0]];
-    upload.disabled = Boolean(uploadTask) || !browser?.writable || !selected?.hasInfo || selected.directory || selected.symlink;
+    download.disabled = !remoteSelection.length;
+    updateUpload();
   }
 
   function goLocal(action, value) {
@@ -465,14 +524,14 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
   bindDrop(remoteDrop, localType, () => localPayload && browser?.writable, () => uploadSelection(localPayload));
   bindDrop(remoteDrop, paneType, () => {
     const source = draggedLocalEntry();
-    return dialog.dataset.docked === "true" && browser?.writable && source?.rows.length === 1 && !source.directory;
+    return dialog.dataset.docked === "true" && browser?.writable && source?.rows.length > 0 && !source.directory;
   }, () => {
     const source = draggedLocalEntry();
     return uploadSelection({ index: source.pane, snapshot: { revision: source.revision }, rows: source.rows });
   });
   bindDrop(localDrop, remoteType, () => browser && remotePayload?.view === browser,
-    () => downloadSelection(remotePayload.entry));
-  bindDrop(copySection, remoteType, () => browser && copyProfile.value && remotePayload?.view === browser,
+    () => downloadSelection(remotePayload.files));
+  bindDrop(copySection, remoteType, () => browser && copyProfile.value && remotePayload?.view === browser && remotePayload.entry,
     () => transferToServer(remotePayload.entry));
   function dockedPaneTarget(event) {
     if (!dialog.open || dialog.dataset.docked !== "true" || running || !remotePayload ||
@@ -489,8 +548,8 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     const target = dockedPaneTarget(event);
     if (!target || !canLeaveDraft()) return;
     event.preventDefault();
-    const entry = remotePayload.entry;
-    call(() => downloadSelection(entry, target));
+    const files = remotePayload.files;
+    call(() => downloadSelection(files, target));
   });
   async function moveOnServer(view, entry, folder) {
     const location = await api().MoveServerFile(view.path, entry.name, folder);
@@ -751,7 +810,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     }
   });
   function resetClosedPanel() {
-    if (workspaceStatus) workspaceStatus.append(uploadStatus);
+    if (workspaceStatus) transfers.attach(workspaceStatus);
     dialog.dataset.docked = document.documentElement.dataset.remoteDocked = "false";
     dock.textContent = "停靠";
     dock.title = "停靠在本地窗格旁";
@@ -798,7 +857,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     });
   });
   reconnect.addEventListener("click", () => call(async () => {
-    if (!liveEdit || !canLeaveDraft() || uploadingTo(liveEdit.id)) return;
+    if (!liveEdit || !canLeaveDraft() || transferring(liveEdit.id)) return;
     const profile = readProfile();
     const secret = form.elements.secret.value;
     const remember = !form.elements.remember.disabled && form.elements.remember.checked;
@@ -875,98 +934,51 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     setActive(await api().ListServer(previous));
   }));
   dialog.querySelector("[data-server-disconnect]").onclick = () => call(() => disconnect(connectionId));
-  function uploadingTo(id) {
-    if (!uploadTask || uploadTask.connection !== id) return false;
-    report("请先完成或取消这台服务器的上传。", true);
+  function transferring(id) {
+    if (!transfers.busy(id)) return false;
+    report("请先完成或取消这台服务器的传输。", true);
     return true;
   }
-  window.runtime.EventsOn("xfolder:server-upload", (id, name, sent, size) => {
-    const task = uploadTask;
-    if (!task || task.id !== id || sent < task.sent) return;
-    task.sent = sent;
-    task.size = size;
-    uploadName.textContent = "上传 " + name + " → " + task.server;
-    uploadName.title = uploadName.textContent + " · " + task.folder;
-    meter.max = Math.max(1, size);
-    meter.value = Math.min(sent, size);
-    uploadValue.textContent = sent >= size ? "正在确认…" :
-      Math.floor(sent / size * 100) + "% · " + formatSize(sent) + " / " + formatSize(size);
-    meter.title = uploadValue.textContent;
-  });
-  cancelUpload.onclick = async () => {
-    const task = uploadTask;
-    if (!task) {
-      uploadStatus.hidden = true;
-      return;
-    }
-    cancelUpload.disabled = true;
-    cancelUpload.textContent = "取消中…";
-    try {
-      if (!await api().CancelServerUpload(task.id) && uploadTask === task) {
-        cancelUpload.disabled = false;
-        cancelUpload.textContent = "取消上传";
-      }
-    } catch (error) {
-      if (uploadTask !== task) return;
-      cancelUpload.disabled = false;
-      cancelUpload.textContent = "取消上传";
-      report(String(error), true);
-    }
-  };
+
+  function startTransfers(target, rows, files) {
+    if (!target?.snapshot || !browser || !canLeaveDraft()) return;
+    return transfers.start({connection: connectionId, directory: browser.path,
+      pane: target.index, revision: target.snapshot.revision, move: form.elements.moveFiles.checked, rows, files});
+  }
   function uploadSelection(target) {
-    if (!target || !canLeaveDraft() || !browser?.writable || target.rows.length !== 1 || !target.snapshot) return;
-    if (uploadTask) return report("已有文件正在上传。", true);
-    const row = target.rows[0];
-    const entry = target.snapshot.entries?.[row];
-    const task = { id: String(++uploadSequence), connection: connectionId, server: connectedName,
-      folder: browser.path, sent: 0, size: entry?.size };
-    uploadTask = task;
-    upload.disabled = true;
-    report("");
-    uploadStatus.hidden = meter.hidden = uploadValue.hidden = false;
-    uploadStatus.classList.remove("error");
-    uploadName.title = uploadName.textContent = "上传 " + (entry?.name ?? "文件") + " → " + task.server;
-    uploadValue.textContent = "准备中…";
-    meter.removeAttribute("value");
-    cancelUpload.textContent = "取消上传";
-    cancelUpload.disabled = false;
-    // Leave the foreground call immediately, including when invoked by a drop.
-    runUpload(task, target.index, target.snapshot.revision, row, form.elements.moveFiles.checked);
+    if (browser?.writable && target?.rows.length) return startTransfers(target, target.rows, []);
   }
-  async function runUpload(task, index, revision, row, move) {
-    let destination;
-    try {
-      destination = await api().UploadServerFile(task.id, task.connection, task.folder, index, revision, row, move);
-      uploadName.textContent = "已上传至 " + task.server + " · " + destination;
-    } catch (error) {
-      const message = String(error?.message ?? error);
-      const cancelled = message === "context canceled";
-      uploadStatus.classList.toggle("error", !cancelled);
-      uploadName.textContent = cancelled ? "已取消上传" : "上传失败 · " + task.server + " · " + message;
-    } finally {
-      uploadTask = null;
-      meter.hidden = uploadValue.hidden = true;
-      uploadName.title = uploadName.textContent;
-      cancelUpload.disabled = false;
-      cancelUpload.textContent = "关闭提示";
-      if (dialog.open && !directory.hidden) renderLocal();
-    }
-    if (!destination) return;
-    // Don't navigate back, replace a draft, or overwrite a newer selection.
-    if (connectionId === task.connection && browser?.path === task.folder && dialog.open && !directory.hidden) {
-      const name = destination.slice(destination.lastIndexOf("/") + 1);
+  function downloadSelection(files, target = local) {
+    if (files.length) return startTransfers(target, [], files);
+  }
+  upload.addEventListener("click", () => call(() => uploadSelection(local)));
+  download.addEventListener("click", () => call(() => downloadSelection(remoteSelection)));
+
+  // Reflect only confirmed publications. Never navigate back or reset a draft
+  // when a background batch finishes in another directory.
+  async function transfersCompleted(jobs) {
+    const panes = new Map();
+    let changed = false;
+    for (const job of jobs) {
+      if (!job.upload || job.move) panes.set(job.pane, job.local);
+      if (connectionId !== job.connection || browser?.path !== job.directory) continue;
       browser.items ??= [];
-      if (task.size != null && !browser.items.some(item => item.name === name)) {
-        browser.items.push({name, regular: true, size: task.size});
-        renderRemote(browser);
+      if (job.upload) {
+        const name = job.destination.slice(job.destination.lastIndexOf("/") + 1);
+        if (!browser.items.some(item => item.name === name)) {
+          browser.items.push({name, regular: true, size: job.total});
+          changed = true;
+        }
+      } else if (job.move) {
+        browser.items = browser.items.filter(item => item.name !== job.name);
+        if (remoteSelection.some(item => item.name === job.name)) selectRemote(remoteSelection.filter(item => item.name !== job.name));
+        changed = true;
       }
     }
-    if (move && active().index === index && active().snapshot?.revision === revision) {
-      await refresh(index);
-      if (dialog.open && !directory.hidden) renderLocal();
-    }
+    if (changed) renderRemote(browser);
+    for (const [index, folder] of panes) await refresh(index, folder);
+    if (panes.size && dialog.open && !directory.hidden) renderLocal();
   }
-  upload.addEventListener("click", () => { if (!running) uploadSelection(local); });
   dialog.querySelector("[data-rclone-configure]").addEventListener("click", () => call(async () => {
     await api().OpenRcloneConfiguration(form.elements.rcloneConfig.value.trim(), form.elements.program.value.trim());
   }));
@@ -1021,17 +1033,6 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
     clearPreview();
     report("已保存远程文本");
   }));
-  async function downloadSelection(entry, target = local) {
-    if (!entry || !target?.snapshot || !browser || !canLeaveDraft()) return;
-    const move = form.elements.moveFiles.checked;
-    report("正在下载 " + entry.name + "…");
-    const result = await api().DownloadServerToPane(browser.path, entry.name, target.index, target.snapshot.revision, move);
-    await refresh(target.index);
-    renderLocal();
-    if (move) setActive(await api().ListServer(browser.path));
-    report(result.recoveryPath ? `已下载至 ${result.destination}，原件保留在 ${result.recoveryPath}` : `已下载至 ${result.destination}`);
-  }
-  download.addEventListener("click", () => call(() => downloadSelection(selection)));
   dialog.querySelector("[data-server-share]").addEventListener("click", () => call(async () => {
     if (!selection || !browser?.shareable) return;
     shareLink.value = await api().CreateServerPublicLink(browser.path, selection.name);
@@ -1064,7 +1065,7 @@ function bindServers(dialog, { active, refresh, navigateLocal, shelfChanged, pro
       // Show the window before loading so a slow or failed request is visible.
       if (!dialog.open && dialog.dataset.docked === "true") resetClosedPanel();
       showPage("connections");
-      serverFooter.prepend(uploadStatus);
+      transfers.attach(serverFooter);
       if (!dialog.open) dialog.showModal();
       report("正在读取服务器列表…");
       const panel = await showConnections();

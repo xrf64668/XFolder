@@ -339,10 +339,60 @@ func TestShellAndFileTransfer(t *testing.T) {
 	if err != nil || !again.Writable || len(again.Items) != 2 || again.ShellID != dir.ShellID {
 		t.Fatalf("unexpected listing after transfer: %+v %v", again, err)
 	}
+	// Stop one download between packets. Other transfers and Shell must survive.
+	if _, err := UploadFile(ctx, server, fileops.LocalItem{Path: large, Info: bigInfo}, "/large.bin"); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	download, cancelDownload := context.WithCancel(ctx)
+	defer cancelDownload()
+	var received int64
+	download = WithTransferProgress(download, func(n, total int64) {
+		received = n
+		if n > 0 {
+			cancelDownload()
+		}
+	})
+	if _, err := server.Download(download, "/large.bin", target); !errors.Is(err, context.Canceled) || received == 0 || received >= bigInfo.Size() {
+		t.Fatalf("download cancelled at %d: %v", received, err)
+	}
+	if _, err := os.Stat(filepath.Join(target, "large.bin")); !os.IsNotExist(err) {
+		t.Fatal("partial file published", err)
+	}
+	ready, resume, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	received = 0
+	go func() {
+		tracked := WithTransferProgress(ctx, func(n, total int64) {
+			if n > 0 && received == 0 {
+				close(ready)
+				select {
+				case <-resume:
+				case <-ctx.Done():
+				}
+			}
+			received = n
+		})
+		_, err := server.Download(tracked, "/large.bin", target)
+		done <- err
+	}()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("no progress: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := server.Download(ctx, "/"+name, target); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := io.WriteString(shell, "ok"); err != nil {
 		t.Fatal(err)
 	}
 	read("ok")
+	close(resume)
+	if err := <-done; err != nil || received != bigInfo.Size() {
+		t.Fatalf("resumed download %d: %v", received, err)
+	}
 	_ = shell.Close()
 	dst := t.TempDir()
 	if _, err := server.Download(ctx, "/"+name, dst); err != nil {

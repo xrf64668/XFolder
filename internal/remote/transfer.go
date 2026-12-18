@@ -95,6 +95,9 @@ func (r *uploadReader) Read(p []byte) (int, error) {
 	if n > 0 {
 		r.sent += int64(n)
 		r.progress(r.sent)
+		if cancelled := r.ctx.Err(); cancelled != nil {
+			return 0, cancelled
+		}
 	}
 	return n, err
 }
@@ -145,4 +148,46 @@ func CopyFile(ctx context.Context, source, target FileSession, sourcePath, targe
 		return "", errors.New("the downloaded file is not a regular file")
 	}
 	return UploadFile(ctx, target, fileops.LocalItem{Path: localPath, Info: info}, path.Join(targetDir, name))
+}
+
+type transferProgressKey struct{}
+
+// WithTransferProgress marks an independently cancellable background transfer.
+// The callback can block to pause the stream and must unblock on cancellation.
+func WithTransferProgress(ctx context.Context, progress func(int64, int64)) context.Context {
+	return context.WithValue(ctx, transferProgressKey{}, progress)
+}
+
+func transferProgress(ctx context.Context) func(int64, int64) {
+	fn, _ := ctx.Value(transferProgressKey{}).(func(int64, int64))
+	return fn
+}
+
+type downloadWriter struct {
+	ctx            context.Context
+	output         io.Writer
+	written, total int64
+	progress       func(int64, int64)
+}
+
+func downloadOutput(ctx context.Context, output io.Writer, offset, total int64) io.Writer {
+	fn := transferProgress(ctx)
+	if fn == nil {
+		return output
+	}
+	fn(offset, total)
+	return &downloadWriter{ctx, output, offset, total, fn}
+}
+
+func (w *downloadWriter) Write(data []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := w.output.Write(data)
+	w.written += int64(n)
+	w.progress(w.written, w.total)
+	if err == nil {
+		err = w.ctx.Err()
+	}
+	return n, err
 }

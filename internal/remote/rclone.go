@@ -158,7 +158,7 @@ func (s *rcloneSession) List(ctx context.Context, name string) (Directory, error
 func (s *rcloneSession) Download(ctx context.Context, source, target string) (fileops.Result, error) {
 	return fileops.ReceiveFile(ctx, target, path.Base(source), func(output *os.File) error {
 		cmd := s.command(ctx, "cat", nil, source)
-		cmd.Stdout = output
+		cmd.Stdout = downloadOutput(ctx, output, 0, -1)
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("rclone could not read the selected file: %w", err)
 		}

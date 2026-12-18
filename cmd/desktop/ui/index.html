@@ -30,6 +30,7 @@
   <script src="quick-launch.js" defer></script>
   <script src="commands.js" defer></script>
   <script src="color-rules.js" defer></script>
+  <script src="transfers.js" defer></script>
   <script src="connections.js" defer></script>
   <script src="updates.js" defer></script>
   <script src="application-menu.js" defer></script>
@@ -828,12 +829,29 @@
         </section>
       </div>
       <footer class="server-footer">
-        <div class="upload-status" hidden>
-          <span class="upload-name"></span>
-          <progress aria-label="上传进度"></progress>
-          <span class="upload-value"></span>
-          <button type="button">取消上传</button>
-        </div>
+        <section class="transfer-panel" hidden aria-label="传输任务">
+          <div class="transfer-toolbar">
+            <button type="button" aria-expanded="false" aria-controls="transfer-list">传输任务</button>
+            <span class="transfer-summary"></span>
+            <button type="button" data-clear-transfers hidden>清除已结束</button>
+          </div>
+          <ul id="transfer-list" hidden aria-label="文件传输列表"></ul>
+          <template>
+            <li>
+              <span class="transfer-direction"></span>
+              <div class="transfer-file"><strong></strong><small></small></div>
+              <div class="transfer-track">
+                <div><span class="transfer-state"></span><span class="transfer-bytes"></span></div>
+                <progress></progress>
+              </div>
+              <div class="transfer-controls">
+                <button type="button" data-action="pause">暂停</button>
+                <button type="button" data-action="cancel">取消</button>
+              </div>
+              <span class="transfer-detail"></span>
+            </li>
+          </template>
+        </section>
         <p class="server-shell-notice" hidden>重新连接会结束这台服务器当前的 Shell。</p>
         <p class="operation-feedback" role="status" hidden></p>
         <div class="dialog-actions">

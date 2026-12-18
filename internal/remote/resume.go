@@ -126,7 +126,7 @@ func (s *webdavSession) downloadRanges(ctx context.Context, source, target, cach
 		}
 		return fileops.Result{}, fileops.ErrSourceChanged
 	}
-	written, err := io.Copy(job, io.LimitReader(response.Body, size-offset+1))
+	written, err := io.Copy(downloadOutput(ctx, job, offset, size), io.LimitReader(response.Body, size-offset+1))
 	if err != nil || written+offset < size {
 		preserve(written + offset)
 		return fileops.Result{}, errors.Join(io.ErrUnexpectedEOF, err)

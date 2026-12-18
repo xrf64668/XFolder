@@ -1779,7 +1779,10 @@ const openFolderDiff = bindFolderDiff(document.querySelector("#folder-diff"), as
 });
 const { open: openServers, start: startServer } = bindServers(document.querySelector("#servers"), {
   active: () => ({ index: activePane, ...panes[activePane].getState() }),
-  refresh: index => panes[index].navigate("refresh"),
+  refresh: (index, folder) => {
+    const pane = panes[index];
+    if (pane?.getState().snapshot?.path === folder) return pane.navigate("refresh");
+  },
   navigateLocal: (index, action, value) => panes[index].navigate(action, value),
   shelfChanged: () => shelf.refresh(),
   profilesChanged: renderSidebarServers,

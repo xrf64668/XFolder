@@ -87,6 +87,12 @@ func (s *webdavSession) send(ctx context.Context, method, name string, body io.R
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
+	// Streaming can include user pauses. Keep the metadata request deadline.
+	if transferProgress(ctx) != nil && (method == http.MethodGet || method == http.MethodPut) {
+		client := *s.http
+		client.Timeout = 0
+		return client.Do(req)
+	}
 	return s.http.Do(req)
 }
 
@@ -319,7 +325,7 @@ func (s *webdavSession) Download(ctx context.Context, source, target string) (fi
 			return err
 		}
 		defer input.Close()
-		size, err := io.Copy(output, input)
+		size, err := io.Copy(downloadOutput(ctx, output, 0, expected), input)
 		if err == nil && expected >= 0 && size != expected {
 			return fileops.ErrSourceChanged
 		}

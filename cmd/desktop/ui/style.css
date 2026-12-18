@@ -1232,6 +1232,38 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 .dialog-footer .operation-feedback { max-height: min(6rem, 18vh); overflow: auto; margin: 0 0 .5rem; }
 .dialog-footer .operation-feedback:empty { display: none; }
 
+#feedback { --dialog-width: 31rem; }
+#feedback .dialog-body { scrollbar-gutter: auto; }
+#feedback fieldset {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem;
+  min-width: 0; margin: 0; padding: 0; border: 0;
+}
+.feedback-options {
+  display: grid; grid-template-columns: 1fr 1fr; padding: 3px; gap: 3px;
+  background: var(--hover); border-radius: .625rem;
+}
+#feedback .feedback-options label { position: relative; cursor: pointer; }
+.feedback-options input { position: absolute; opacity: 0; }
+.feedback-options span {
+  display: flex; flex: 1; justify-content: center; align-items: center; gap: .375rem;
+  min-height: 1.875rem; border-radius: .45rem; font-size: .8125rem;
+}
+.feedback-options input:checked + span { color: var(--accent); background: var(--panel); box-shadow: 0 1px 3px #0002; }
+.feedback-options input:focus-visible + span { outline: 2px solid var(--accent); }
+#feedback textarea { line-height: 1.5; font-family: inherit; }
+#feedback label:has([name="include"]) { flex-wrap: wrap; }
+#feedback [data-feedback-environment] { margin-left: auto; font-weight: 400; color: var(--secondary); }
+#feedback fieldset p { color: var(--secondary); line-height: 1.5; font-size: .75rem; margin: 0; }
+.feedback-token { position: relative; }
+#feedback [data-feedback-tokens] { position: absolute; right: 0; top: 0; min-height: 0; padding: 0; font-size: .75rem; }
+#feedback [data-feedback-list] { margin-right: auto; }
+#feedback :is([data-feedback-list], [data-feedback-tokens], [data-feedback-result] button) {
+  border-color: transparent; color: var(--accent); background: transparent;
+}
+#feedback [data-feedback-result] { display: grid; justify-items: center; gap: .5rem; padding-block: 1rem; }
+#feedback [data-feedback-result] button { justify-self: center; }
+#feedback [data-feedback-result] strong { font-size: 1rem; }
+
 #full-file-preview {
   --dialog-width: 72rem;
   height: min(48rem, calc(100vh - var(--dialog-top-gap, .75rem) - .75rem));

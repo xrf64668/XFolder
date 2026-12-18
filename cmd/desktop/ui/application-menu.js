@@ -248,6 +248,7 @@ function macApplicationMenu(register, showKeys = false) {
     ], "Window"),
     group("帮助", [
       command("check-updates", "检查更新…", "arrow.clockwise"),
+      command("feedback", "意见反馈…", "bubble.left"),
       native("XFolder 使用指南", "guide", undefined, "book"),
       item("keys", "键盘快捷键…", () => commandSettings.open("keys"), { icon: "keyboard" }),
     ], "Help"),

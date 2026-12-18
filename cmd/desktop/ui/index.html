@@ -33,6 +33,7 @@
   <script src="transfers.js" defer></script>
   <script src="connections.js" defer></script>
   <script src="updates.js" defer></script>
+  <script src="feedback.js" defer></script>
   <script src="application-menu.js" defer></script>
   <script src="desktop-chrome.js" defer></script>
   <script src="browser.js" defer></script>
@@ -139,6 +140,7 @@
       <div class="sidebar-foot">
         <button type="button" class="location" data-chrome-command="servers" data-icon="server">连接服务器</button>
         <button type="button" class="location" data-chrome-command="settings" data-icon="settings">浏览设置</button>
+        <button type="button" class="location" data-chrome-command="feedback" data-icon="feedback" aria-haspopup="dialog">意见反馈</button>
         <section class="sidebar-section"><h2>磁盘</h2><nav id="volume-locations" aria-label="磁盘和网络位置"></nav></section>
         <button class="location" type="button" id="refresh-locations" data-icon="refresh">刷新位置</button>
       </div>
@@ -360,6 +362,50 @@
       </footer>
     </div>
   </dialog>
+  <dialog id="feedback" class="desktop-dialog" aria-labelledby="feedback-title">
+    <form class="dialog-frame" autocomplete="off" method="dialog">
+      <header class="dialog-heading">
+        <h2 id="feedback-title">意见反馈</h2>
+      </header>
+      <div class="dialog-body">
+        <fieldset name="editor">
+          <div class="feedback-options" role="radiogroup" aria-label="反馈类型">
+            <label><input type="radio" name="category" value="problem" checked><span data-icon="problem">报告问题</span></label>
+            <label><input type="radio" name="category" value="suggestion"><span data-icon="idea">功能建议</span></label>
+          </div>
+          <label>标题<input name="subject" maxlength="120" required autofocus placeholder="一句话概括你的反馈"></label>
+          <label>详细内容<textarea name="body" maxlength="8000" rows="6" required></textarea></label>
+          <label><input name="include" type="checkbox" checked>附上运行环境<span data-feedback-environment></span></label>
+          <label hidden>提交账号
+            <select name="auth">
+              <option value="cli">GitHub CLI 当前账号</option>
+              <option value="token">GitHub 个人访问令牌</option>
+            </select>
+          </label>
+          <div class="feedback-token" hidden>
+            <label>GitHub 个人访问令牌
+              <input type="password" name="token" autocomplete="off" spellcheck="false" placeholder="仅用于本次提交，不保存">
+            </label>
+            <button type="button" data-feedback-tokens>获取令牌 ↗</button>
+          </div>
+          <p>反馈将在 GitHub 公开。请移除密码、私钥和服务器地址。</p>
+        </fieldset>
+        <div data-feedback-result hidden>
+          <strong>已提交到 GitHub</strong>
+          <button type="button"></button>
+        </div>
+      </div>
+      <footer class="dialog-footer">
+        <p class="operation-feedback error" role="status"></p>
+        <div class="dialog-actions">
+          <button type="button" data-feedback-list>查看已有反馈 ↗</button>
+          <button type="button" data-feedback-close>取消</button>
+          <button type="submit" class="operation-confirm" disabled>提交反馈</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
+
   <dialog id="release-updates" aria-labelledby="release-updates-title" class="desktop-dialog">
     <div class="dialog-frame">
       <header class="dialog-heading">

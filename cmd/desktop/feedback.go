@@ -21,7 +21,10 @@ var feedbackClient = &http.Client{
 }
 
 var feedbackUnconfirmed = errors.New("未能确认提交结果，请先查看已有反馈，避免重复提交。")
-var feedbackOrigin = regexp.MustCompile(`^https://xfolder-feedback\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev/?$`)
+
+const feedbackDomain = "https://xfolder-feedback.ryanxie.dpdns.org"
+
+var feedbackWorkersOrigin = regexp.MustCompile(`^https://xfolder-feedback\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.workers\.dev/?$`)
 
 type feedbackRequest struct {
 	Category           string `json:"category"`
@@ -62,16 +65,18 @@ func feedbackEndpoint(ctx context.Context, client *http.Client) (string, error) 
 		var config struct {
 			Worker string `json:"worker"`
 		}
-		if json.Unmarshal(data, &config) != nil || !feedbackOrigin.MatchString(config.Worker) {
+		if json.Unmarshal(data, &config) != nil ||
+			(strings.TrimSuffix(config.Worker, "/") != feedbackDomain && !feedbackWorkersOrigin.MatchString(config.Worker)) {
 			return "", errors.New("免登录反馈服务尚未启用，请稍后再试。")
 		}
 		return strings.TrimSuffix(config.Worker, "/") + "/feedback", nil
 	}
-	return "", errors.New("无法获取反馈服务地址，请检查 GitHub 网络连接后重试。")
+	// GitHub may be unreachable from the desktop even when Cloudflare is reachable.
+	return feedbackDomain + "/feedback", nil
 }
 
 func readFeedbackConfig(ctx context.Context, client *http.Client, source string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {

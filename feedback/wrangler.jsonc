@@ -2,7 +2,10 @@
   "name": "xfolder-feedback",
   "main": "worker.mjs",
   "compatibility_date": "2026-01-01",
-  "workers_dev": true,
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "xfolder-feedback.ryanxie.dpdns.org", "custom_domain": true }
+  ],
   "preview_urls": false,
   "ratelimits": [
     { "name": "BY_IP", "namespace_id": "73101", "simple": { "limit": 3, "period": 60 } },

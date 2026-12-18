@@ -1,5 +1,9 @@
 # XFolder 更新记录
 
+## v0.7.74
+
+- 免登录反馈支持专用域名 xfolder-feedback.ryanxie.dpdns.org。客户端无法访问 GitHub 配置时，仍可使用预置的 Cloudflare 服务地址。
+
 ## v0.7.73
 
 - 桌面端「意见反馈」改用 Cloudflare Workers 代为提交 GitHub Issue，移除客户端令牌和 CLI 登录要求。服务端配置完成后即可免登录提交，内容公开可见。

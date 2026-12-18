@@ -47,7 +47,7 @@ func feedbackResponse(status int, data string) *http.Response {
 }
 
 func TestFeedbackRejectsUnsafeOrInactiveRoutes(t *testing.T) {
-	for _, origin := range []string{"", "http://xfolder-feedback.demo.workers.dev", "https://xfolder-feedback.demo.workers.dev.example.com",
+	for _, origin := range []string{"", "https://ryanxie.dpdns.org", feedbackDomain + ".example.org", feedbackDomain + "/other", "http://xfolder-feedback.demo.workers.dev", "https://xfolder-feedback.demo.workers.dev.example.com",
 		"https://xfolder-feedback.demo.workers.dev@evil.test", "https://xfolder-feedback.demo.workers.dev/a", "https://127.0.0.1"} {
 		client := *feedbackClient
 		client.Transport = feedbackTransport(func(req *http.Request) (*http.Response, error) {
@@ -105,6 +105,30 @@ func TestFeedbackSubmission(t *testing.T) {
 		}
 		if tc.code == 0 && !errors.Is(err, feedbackUnconfirmed) {
 			t.Error("timeout should prompt user to check existing issues")
+		}
+	}
+}
+
+func TestFeedbackCustomDomain(t *testing.T) {
+	for _, offline := range []bool{true, false} {
+		client := *feedbackClient
+		gets := 0
+		client.Transport = feedbackTransport(func(req *http.Request) (*http.Response, error) {
+			if req.Method == "GET" {
+				gets++
+				if offline {
+					return nil, context.DeadlineExceeded
+				}
+				return feedbackResponse(200, `{"worker":"https://xfolder-feedback.ryanxie.dpdns.org"}`), nil
+			}
+			if req.URL.String() != "https://xfolder-feedback.ryanxie.dpdns.org/feedback" || req.Method != "POST" {
+				t.Fatal("wrong custom domain")
+			}
+			return feedbackResponse(201, `{"number":13}`), nil
+		})
+		n, err := postFeedback(t.Context(), &client, []byte("test"))
+		if err != nil || n != 13 || (offline && gets != 2) || (!offline && gets != 1) {
+			t.Fatalf("offline=%t: %d config calls, #%d, %v", offline, gets, n, err)
 		}
 	}
 }

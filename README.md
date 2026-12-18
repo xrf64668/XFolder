@@ -12,7 +12,7 @@
 
 在桌面端侧栏点「意见反馈」，选择「报告问题」或「功能建议」，填写标题和内容后提交。服务启用后，无需登录即可由 Cloudflare Worker 在 [GitHub Issues](https://github.com/xrf64668/XFolder/issues) 创建公开反馈，返回的编号可用来跟进。请移除敏感信息，可取消附上版本、系统和架构。
 
-维护者请按 [Cloudflare Workers 部署指南](feedback/README.md) 设置密钥并发布服务地址。
+维护者请按 [Cloudflare Workers 部署指南](feedback/README.md) 部署 Worker 并设置密钥。
 
 ## 构建与发布
 

@@ -1475,6 +1475,22 @@ dialog h2 { margin: 0; font-size: 1rem; line-height: 1.3; font-weight: 690; }
 :is(#file-colors, #browse-settings, #batch-rename, #folder-diff) { --dialog-width: 42rem; }
 :is(#command-settings, #quick-launch, #archive-settings, #file-archive, #release-updates) { --dialog-width: 37rem; }
 #file-operation { --dialog-width: 29rem; }
+#file-operation .dialog-heading {
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#file-operation .dialog-heading:active { cursor: grabbing; }
+/* Keep the title and actions reachable when the window or dialog changes size. */
+#file-operation[data-positioned] {
+  position: fixed;
+  inset: 0 auto auto 0;
+  margin: 0;
+  translate:
+    clamp(.75rem, var(--operation-x), 100vw - 100% - .75rem)
+    clamp(var(--dialog-top-gap, .75rem), var(--operation-y), 100vh - 100% - .75rem);
+}
 @container (max-width: 24rem) {
   .dialog-body :is(.rename-pair, [data-settings="appearance"], .command-keys) { grid-template-columns: minmax(0, 1fr); }
   .dialog-footer .dialog-actions button { min-width: auto; }

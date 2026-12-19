@@ -1129,6 +1129,38 @@ const operationLabels = {
 let operation;
 let operating = false;
 
+const operationHeading = dialog.querySelector(".dialog-heading");
+let operationDrag;
+
+function centerOperationDialog() {
+  operationDrag = undefined;
+  dialog.removeAttribute("data-positioned");
+  dialog.style.removeProperty("--operation-x");
+  dialog.style.removeProperty("--operation-y");
+}
+
+operationHeading.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || !event.isPrimary || operationDrag) return;
+  const bounds = dialog.getBoundingClientRect();
+  // The opening scale changes the visible edges, but leaves the center fixed.
+  const left = bounds.left + (bounds.width - dialog.offsetWidth) / 2;
+  const top = bounds.top + (bounds.height - dialog.offsetHeight) / 2;
+  operationHeading.setPointerCapture(event.pointerId);
+  operationDrag = { pointer: event.pointerId, x: event.clientX - left, y: event.clientY - top };
+});
+operationHeading.addEventListener("pointermove", event => {
+  if (operationDrag?.pointer !== event.pointerId) return;
+  dialog.style.setProperty("--operation-x", `${event.clientX - operationDrag.x}px`);
+  dialog.style.setProperty("--operation-y", `${event.clientY - operationDrag.y}px`);
+  dialog.setAttribute("data-positioned", "");
+});
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  operationHeading.addEventListener(type, event => {
+    if (operationDrag?.pointer === event.pointerId) operationDrag = undefined;
+  });
+}
+operationHeading.addEventListener("dblclick", centerOperationDialog);
+
 commands.addEventListener("click", event => {
   const button = event.target.closest("[data-operation]");
   if (button && !button.disabled) openOperation(activePane, button.dataset.operation);
@@ -1218,6 +1250,7 @@ function openOperation(index, action, { drop, dragged, paths = [], templateName 
   cancelOperation.disabled = false;
   cancelOperation.textContent = "取消";
   renameClick = undefined;
+  centerOperationDialog();
   dialog.showModal();
   if (needsName) {
     operationName.focus();

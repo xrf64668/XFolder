@@ -13,6 +13,10 @@ import (
 	"xfolder/internal/browser"
 )
 
+func cachedFolderSize(ctx context.Context, path string, info os.FileInfo, current func() error, progress func(int64)) (folderSizeResult, error) {
+	return sizeStore("").loadSize(ctx, path, info, current, progress, false)
+}
+
 func TestFolderSizeBatchesCacheAndCancellation(t *testing.T) {
 	dir := t.TempDir()
 	t.Cleanup(clearFolderSizes)
@@ -85,7 +89,7 @@ func TestFolderSizeInaccessibleSubdirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scanFolderSize(sub, info, t.Context().Err, nil, nil); !errors.Is(err, os.ErrPermission) {
+	if _, err := (&sizeScan{}).run(sub, info, t.Context().Err, nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("inaccessible root: %v", err)
 	}
 }

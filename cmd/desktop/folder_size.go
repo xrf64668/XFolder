@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -100,10 +101,17 @@ func (b *Browser) FolderSizes(pane int, revision uint64, rows []int, ticket uint
 
 // CachedFolderSizes never starts a scan, even when automatic sizing is disabled.
 func (b *Browser) CachedFolderSizes(pane int, revision uint64, rows []int) (folderSizeResult, error) {
-	return b.selectionSize(context.Background(), pane, revision, rows, nil, true)
+	ctx, cancel := context.WithTimeout(context.Background(), automaticSizeBudget)
+	defer cancel()
+	size, err := b.selectionSize(ctx, pane, revision, rows, nil, true)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return folderSizeResult{Limited: true}, nil
+	}
+	return size, err
 }
 
 func (b *Browser) selectionSize(ctx context.Context, pane int, revision uint64, rows []int, progress func(int64), cacheOnly bool) (folderSizeResult, error) {
+	store := sizeStore(b.workspace.FolderSizeDirectory())
 	var size folderSizeResult
 	var report func(int64)
 	if progress != nil {
@@ -120,18 +128,9 @@ func (b *Browser) selectionSize(ctx context.Context, pane int, revision uint64, 
 		if !expected.IsDir() {
 			continue
 		}
-		var result folderSizeResult
-		if cacheOnly {
-			var ok bool
-			result, ok = lookupFolderSize(path, expected)
-			if !ok {
-				return folderSizeResult{Limited: true}, nil
-			}
-		} else {
-			result, err = cachedFolderSize(ctx, path, expected, ctx.Err, report)
-			if err != nil {
-				return folderSizeResult{}, err
-			}
+		result, err := store.loadSize(ctx, path, expected, ctx.Err, report, cacheOnly)
+		if err != nil || result.Limited {
+			return result, err
 		}
 		if result.Bytes > math.MaxInt64-size.Bytes {
 			return folderSizeResult{}, errors.New("目录大小超出可显示范围")
@@ -165,14 +164,14 @@ func (b *Browser) FolderSize(pane int, revision uint64, row int) (folderSizeResu
 	if !info.IsDir() {
 		return folderSizeResult{}, errors.New("请选择文件夹")
 	}
-	return cachedFolderSize(context.Background(), path, info, func() error {
+	return sizeStore(b.workspace.FolderSizeDirectory()).loadSize(context.Background(), path, info, func() error {
 		_, err := b.workspace.PanePath(pane, revision)
 		return err
 	}, func(bytes int64) {
 		if b.ctx != nil {
 			wailsruntime.EventsEmit(b.ctx, "xfolder:folder-size", pane, revision, row, bytes)
 		}
-	})
+	}, false)
 }
 
 func sameFolderSizeSource(expected, current os.FileInfo) bool {
@@ -246,7 +245,7 @@ func clearFolderSizes() {
 	}
 }
 
-func cachedFolderSize(ctx context.Context, path string, info os.FileInfo, current func() error, progress func(int64)) (folderSizeResult, error) {
+func (s sizeStore) loadSize(ctx context.Context, path string, info os.FileInfo, current func() error, progress func(int64), cacheOnly bool) (folderSizeResult, error) {
 	// A selection total and a size-column click can request the same folder.
 	// Wait for its cache entry without taking up another scan slot.
 	for {
@@ -255,6 +254,9 @@ func cachedFolderSize(ctx context.Context, path string, info os.FileInfo, curren
 		}
 		if result, ok := lookupFolderSize(path, info); ok {
 			return result, nil
+		}
+		if cacheOnly && s == "" {
+			return folderSizeResult{Limited: true}, nil
 		}
 		folderSizeCache.Lock()
 		wait := folderSizeCache.running[path]
@@ -289,25 +291,41 @@ func cachedFolderSize(ctx context.Context, path string, info os.FileInfo, curren
 	if result, ok := lookupFolderSize(path, info); ok {
 		return result, nil
 	}
-	watch := newSizeWatch(path)
-	observe := func(dir *os.File) {
-		if watch != nil && !watch.observe(dir) {
-			watch.close()
-			watch = nil
-		}
+	if entry := s.restore(path, info, current); entry != nil {
+		storeFolderSize(path, entry)
+		return entry.folderSizeResult, nil
 	}
-	result, err := scanFolderSize(path, info, current, progress, observe)
-	if watch != nil {
+	if err := current(); err != nil {
+		return folderSizeResult{}, err
+	}
+	if cacheOnly {
+		return folderSizeResult{Limited: true}, nil
+	}
+	scan := sizeScan{watch: newSizeWatch(path)}
+	if scan.watch != nil {
+		scan.record = s.begin(path, info)
+	}
+	result, err := scan.run(path, info, current, progress)
+	if scan.watch != nil {
 		if err != nil || result.Skipped != 0 {
-			watch.close()
+			scan.watch.close()
 		} else {
-			storeFolderSize(path, &folderSizeCacheEntry{info: info, watch: watch, folderSizeResult: result})
+			if scan.record != nil && scan.watch.unchanged() {
+				scan.record.Bytes = result.Bytes
+				s.save(scan.record)
+			}
+			storeFolderSize(path, &folderSizeCacheEntry{info: info, watch: scan.watch, folderSizeResult: result})
 		}
 	}
 	return result, err
 }
 
-func scanFolderSize(path string, expected os.FileInfo, current func() error, progress func(int64), observe func(*os.File)) (folderSizeResult, error) {
+type sizeScan struct {
+	watch  sizeWatch
+	record *sizeRecord
+}
+
+func (s *sizeScan) run(path string, expected os.FileInfo, current func() error, progress func(int64)) (folderSizeResult, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return folderSizeResult{}, err
@@ -322,8 +340,8 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 	}
 	var result folderSizeResult
 	var lastProgress time.Time
-	var scan func(*os.Root, os.FileInfo) error
-	scan = func(parent *os.Root, expected os.FileInfo) error {
+	var scan func(*os.Root, os.FileInfo, string) error
+	scan = func(parent *os.Root, expected os.FileInfo, rel string) error {
 		if err := current(); err != nil {
 			return err
 		}
@@ -332,8 +350,10 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 			return err
 		}
 		defer dir.Close()
-		if observe != nil {
-			observe(dir)
+		if s.watch != nil && !s.watch.observe(dir) {
+			s.watch.close()
+			s.watch = nil
+			s.record = nil
 		}
 		opened, err := dir.Stat()
 		if err != nil {
@@ -341,6 +361,9 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 		}
 		if !opened.IsDir() || !os.SameFile(expected, opened) {
 			return fileops.ErrSourceChanged
+		}
+		if s.record != nil && s.record.Journal.Event == 0 && !s.record.add(rel, opened, dir) {
+			s.record = nil
 		}
 		for {
 			if err := current(); err != nil {
@@ -357,7 +380,11 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 				if info.IsDir() {
 					child, err := parent.OpenRoot(info.Name())
 					if err == nil {
-						err = scan(child, info)
+						var sub string
+						if s.record != nil && s.record.Journal.Event == 0 {
+							sub = filepath.Join(rel, info.Name())
+						}
+						err = scan(child, info, sub)
 						child.Close()
 					}
 					if err != nil {
@@ -371,6 +398,9 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 					if info.Size() > math.MaxInt64-result.Bytes {
 						return errors.New("目录大小超出可显示范围")
 					}
+					if s.record != nil && s.record.Journal.Event == 0 && !s.record.add(filepath.Join(rel, info.Name()), info, nil) {
+						s.record = nil
+					}
 					result.Bytes += info.Size()
 				}
 			}
@@ -382,7 +412,7 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 			}
 		}
 	}
-	if err := scan(root, expected); err != nil {
+	if err := scan(root, expected, "."); err != nil {
 		return folderSizeResult{}, err
 	}
 	info, err = root.Stat(".")

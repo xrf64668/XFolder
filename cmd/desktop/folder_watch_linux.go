@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -54,4 +55,8 @@ func (w *linuxSizeWatch) unchanged() bool {
 func (w *linuxSizeWatch) close() {
 	unix.Close(w.fd)
 	sizeWatchCount.Add(-w.count)
+}
+
+func sizeDirectoryChange(_ *os.File, info os.FileInfo) (int64, bool) {
+	return info.Sys().(*syscall.Stat_t).Ctim.Nano(), true
 }

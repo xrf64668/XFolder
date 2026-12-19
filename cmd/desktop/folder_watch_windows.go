@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -30,3 +31,14 @@ func (w windowsSizeWatch) unchanged() bool {
 	return err == nil && status == uint32(windows.WAIT_TIMEOUT)
 }
 func (w windowsSizeWatch) close() { windows.FindCloseChangeNotification(w.handle) }
+
+// FILE_BASIC_INFO.ChangeTime also changes when a program restores LastWriteTime.
+func sizeDirectoryChange(dir *os.File, _ os.FileInfo) (int64, bool) {
+	var basic struct {
+		Creation, Access, Write, Change int64
+		Attributes                      uint32
+		Padding                         uint32
+	}
+	err := windows.GetFileInformationByHandleEx(windows.Handle(dir.Fd()), windows.FileBasicInfo, (*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic)))
+	return basic.Change, err == nil && basic.Change != 0
+}

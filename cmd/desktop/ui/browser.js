@@ -394,9 +394,9 @@ function createPane(index) {
     }
     if (!sizeJob?.full && freeSpace !== undefined) parts.push(`${formatSize(freeSpace)} 可用`);
     count.textContent = parts.join(" · ");
-    sizeAction.hidden = browsePreferences.hideStatus || !selectedFolders.length || (sizeJob ? !sizeJob.full : Boolean(folderSize));
-    sizeAction.textContent = sizeJob ? "取消" : "计算大小";
-    sizeAction.title = sizeJob ? "停止统计所选目录" : "完整统计所选目录，文件较多时可能需要较长时间";
+    sizeAction.hidden = browsePreferences.hideStatus || !selectedFolders.length || (sizeJob && !sizeJob.cacheOnly ? !sizeJob.full : Boolean(folderSize));
+    sizeAction.textContent = sizeJob?.full ? "取消" : "计算大小";
+    sizeAction.title = sizeJob?.full ? "停止统计所选目录" : "完整统计所选目录，文件较多时可能需要较长时间";
   }
 
   function stopSizeJob() {
@@ -448,8 +448,9 @@ function createPane(index) {
     if (!selectedFolders.length) return;
     folderSize = undefined;
     count.title = "";
-    if (sizeJob) stopSizeJob();
+    if (sizeJob?.full) stopSizeJob();
     else {
+      stopSizeJob();
       sizeJob = { ticket: ++sizeGeneration, full: true };
       calculateSize(sizeJob);
     }
@@ -485,8 +486,9 @@ function createPane(index) {
       else if (entry.hasInfo && !entry.directory) selectedBytes += entry.size;
     }
     const cacheOnly = !browsePreferences.folderSizes;
-    if (!browsePreferences.hideStatus && selectedFolders.length &&
-        (!cacheOnly || selectedFolders.every(row => folderSizeHints.has(sizeKey(snapshot, row))))) {
+    // Session hints are empty after a restart. A selection can still have a
+    // validated disk total even when automatic scanning is turned off.
+    if (!browsePreferences.hideStatus && selectedFolders.length) {
       const job = { ticket: ++sizeGeneration, full: false, cacheOnly };
       sizeJob = job;
       job.timer = setTimeout(() => calculateSize(job), 300);

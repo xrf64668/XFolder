@@ -30,53 +30,6 @@ func (b *Browser) PaneSpace(pane int, revision uint64) (uint64, error) {
 	return availableBytes(path)
 }
 
-func (b *Browser) FolderSizes(pane int, revision uint64, rows []int) (folderSizeResult, error) {
-	if pane < 0 || pane >= len(b.sizes) {
-		return folderSizeResult{}, errors.New("unknown pane")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	job := &searchJob{cancel: cancel}
-	b.mu.Lock()
-	if previous := b.sizes[pane]; previous != nil {
-		previous.cancel()
-	}
-	b.sizes[pane] = job
-	b.mu.Unlock()
-	defer func() {
-		cancel()
-		b.mu.Lock()
-		if b.sizes[pane] == job {
-			b.sizes[pane] = nil
-		}
-		b.mu.Unlock()
-	}()
-	var size folderSizeResult
-	for _, row := range rows {
-		path, expected, err := b.workspace.SelectedPath(pane, revision, row)
-		if err != nil {
-			return folderSizeResult{}, err
-		}
-		if !expected.IsDir() {
-			continue
-		}
-		result, err := cachedFolderSize(ctx, path, expected, ctx.Err, nil)
-		if err != nil {
-			return folderSizeResult{}, err
-		}
-		size.Bytes += result.Bytes
-		size.Skipped += result.Skipped
-	}
-	return size, nil
-}
-
-func (b *Browser) CancelFolderSizes(pane int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if pane >= 0 && pane < len(b.sizes) && b.sizes[pane] != nil {
-		b.sizes[pane].cancel()
-	}
-}
-
 type textPreview struct {
 	Text      string `json:"text"`
 	Truncated bool   `json:"truncated"`

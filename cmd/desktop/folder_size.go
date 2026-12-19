@@ -14,10 +14,17 @@ import (
 	"xfolder/internal/fileops"
 )
 
+const automaticSizeBudget = 200 * time.Millisecond
 const folderSizeTTL = 30 * time.Second
 const folderSizeCacheLimit = 256
 
+type selectionSizeJob struct {
+	ticket uint64
+	cancel context.CancelFunc
+}
+
 type folderSizeResult struct {
+	Limited   bool  `json:"limited,omitempty"`
 	Skipped   int   `json:"skipped,omitempty"`
 	Bytes     int64 `json:"bytes"`
 	ExpiresAt int64 `json:"expiresAt"`
@@ -35,6 +42,88 @@ var folderSizeCache = struct {
 	running map[string]chan struct{}
 	entries map[string]folderSizeCacheEntry
 }{entries: make(map[string]folderSizeCacheEntry), running: make(map[string]chan struct{})}
+
+func (b *Browser) FolderSizes(pane int, revision uint64, rows []int, ticket uint64, full bool) (folderSizeResult, error) {
+	if pane < 0 || pane >= len(b.sizes) {
+		return folderSizeResult{}, errors.New("unknown pane")
+	}
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if full {
+		ctx, cancel = context.WithCancel(context.Background())
+	} else {
+		// One budget for the whole selection, including contention for a scan slot.
+		ctx, cancel = context.WithTimeout(context.Background(), automaticSizeBudget)
+	}
+	job := &selectionSizeJob{ticket: ticket, cancel: cancel}
+	b.mu.Lock()
+	if previous := b.sizes[pane]; previous != nil {
+		previous.cancel()
+	}
+	b.sizes[pane] = job
+	b.mu.Unlock()
+	defer func() {
+		cancel()
+		b.mu.Lock()
+		if b.sizes[pane] == job {
+			b.sizes[pane] = nil
+		}
+		b.mu.Unlock()
+	}()
+	var progress func(int64)
+	if full && b.ctx != nil {
+		var last time.Time
+		progress = func(bytes int64) {
+			if time.Since(last) >= 350*time.Millisecond {
+				wailsruntime.EventsEmit(b.ctx, "xfolder:selection-size", pane, ticket, bytes)
+				last = time.Now()
+			}
+		}
+	}
+	size, err := b.selectionSize(ctx, pane, revision, rows, progress)
+	if !full && errors.Is(err, context.DeadlineExceeded) {
+		return folderSizeResult{Limited: true}, nil
+	}
+	return size, err
+}
+
+func (b *Browser) selectionSize(ctx context.Context, pane int, revision uint64, rows []int, progress func(int64)) (folderSizeResult, error) {
+	var size folderSizeResult
+	var report func(int64)
+	if progress != nil {
+		report = func(bytes int64) { progress(size.Bytes + bytes) }
+	}
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return folderSizeResult{}, err
+		}
+		path, expected, err := b.workspace.SelectedPath(pane, revision, row)
+		if err != nil {
+			return folderSizeResult{}, err
+		}
+		if !expected.IsDir() {
+			continue
+		}
+		result, err := cachedFolderSize(ctx, path, expected, ctx.Err, report)
+		if err != nil {
+			return folderSizeResult{}, err
+		}
+		if result.Bytes > math.MaxInt64-size.Bytes {
+			return folderSizeResult{}, errors.New("目录大小超出可显示范围")
+		}
+		size.Bytes += result.Bytes
+		size.Skipped += result.Skipped
+	}
+	return size, nil
+}
+
+func (b *Browser) CancelFolderSizes(pane int, ticket uint64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if pane >= 0 && pane < len(b.sizes) && b.sizes[pane] != nil && b.sizes[pane].ticket == ticket {
+		b.sizes[pane].cancel()
+	}
+}
 
 // FolderSize scans a single requested list row. Navigating away invalidates its revision.
 func (b *Browser) FolderSize(pane int, revision uint64, row int) (folderSizeResult, error) {

@@ -297,7 +297,11 @@
       </div>
       <aside class="pane-inspector file-inspector" aria-label="窗格文件预览" hidden></aside>
       <footer class="pane-footer">
-        <span class="count"></span><button class="folder-display-button" type="button">显示设置</button>
+        <div class="selection-summary">
+          <span class="count"></span>
+          <button class="selection-size-action" type="button" hidden></button>
+        </div>
+        <button class="folder-display-button" type="button">显示设置</button>
         <span class="message" role="status"></span>
       </footer>
     </section>
@@ -596,7 +600,7 @@
             <label><input name="showFileTemplates" type="checkbox"> 在右键菜单展开文件模板</label>
             <label><input name="advancedRename" type="checkbox"> 批量重命名默认使用高级模式</label>
             <label><input name="hideStatus" type="checkbox" data-invert> 显示状态栏</label>
-            <label><input name="folderSizes" type="checkbox"> 计算所选目录大小</label>
+            <label><input name="folderSizes" type="checkbox"> 自动快速统计所选目录大小</label>
             <label><input name="doubleClickParent" type="checkbox"> 双击文件区空白处返回上一级</label>
             <label><input name="temporary" type="checkbox"> 临时会话，仅手动保存命名工作区</label>
           </div>

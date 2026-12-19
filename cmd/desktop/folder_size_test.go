@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"xfolder/internal/browser"
 )
 
 func TestFolderSizeBatchesCacheAndCancellation(t *testing.T) {
@@ -137,5 +139,70 @@ func TestFolderSizeSharedScanLeavesSlotForOtherDirectories(t *testing.T) {
 	cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel first scan: %v", err)
+	}
+}
+
+func TestSelectionSizeBudgetAndManualRetry(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "data"), []byte("abc"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := browser.Launch([]string{"--state", filepath.Join(t.TempDir(), "state.json")}, [2]string{root, root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := w.Navigate(0, browser.Refresh, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Browser{workspace: w}
+	rows := []int{0, 1}
+	path, info, err := w.SelectedPath(0, view.Revision, rows[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another pane still scanning the second folder.
+	wait := make(chan struct{})
+	folderSizeCache.Lock()
+	folderSizeCache.running[path] = wait
+	folderSizeCache.Unlock()
+	quick, err := b.FolderSizes(0, view.Revision, rows, 1, false)
+	folderSizeCache.Lock()
+	delete(folderSizeCache.running, path)
+	close(wait)
+	folderSizeCache.Unlock()
+	if err != nil || !quick.Limited || quick.Bytes != 0 {
+		t.Fatalf("partial selection must not look complete: %+v, %v", quick, err)
+	}
+	if _, ok := lookupFolderSize(path, info); ok {
+		t.Fatal("cached an incomplete scan")
+	}
+	for i, full := range []bool{true, false} {
+		got, err := b.FolderSizes(0, view.Revision, rows, uint64(2+i), full)
+		if err != nil || got.Limited || got.Bytes != 6 {
+			t.Fatalf("full=%v: %+v, %v", full, got, err)
+		}
+	}
+}
+
+func TestCancelSelectionSizeMatchesTicket(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	b := &Browser{}
+	b.sizes[0] = &selectionSizeJob{ticket: 2, cancel: cancel}
+	b.CancelFolderSizes(0, 1)
+	b.CancelFolderSizes(1, 2)
+	if ctx.Err() != nil {
+		t.Fatal("stale or unrelated cancellation stopped current selection")
+	}
+	b.CancelFolderSizes(0, 2)
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("current scan was not canceled")
 	}
 }

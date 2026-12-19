@@ -830,6 +830,18 @@ button:disabled .transfer-arrow { color: inherit; }
   color: var(--secondary);
   font-size: .75rem;
 }
+.selection-summary { display: flex; align-items: center; min-width: 0; gap: .4rem; }
+.selection-size-action {
+  flex: none;
+  padding: .125rem .375rem;
+  border: 0;
+  border-radius: .3rem;
+  background: var(--accent-tint);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 550;
+}
+.selection-size-action:hover { background: var(--press); }
 .count { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-inspector { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); min-height: 0; max-height: 30vh; gap: .625rem; padding: .5rem .875rem; overflow: auto; background: var(--preview-surface, var(--panel)); color: var(--secondary); border-top: 1px solid var(--line); font-size: .8125rem; }
 .file-inspector p, .file-inspector pre { margin: 0; }

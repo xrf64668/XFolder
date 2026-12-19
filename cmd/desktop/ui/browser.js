@@ -236,6 +236,7 @@ function createPane(index) {
   const side = element.querySelector(".pane-label");
   const heading = element.querySelector(".folder-title");
   const count = element.querySelector(".count");
+  const sizeAction = element.querySelector(".selection-size-action");
   const footer = element.querySelector(".pane-footer");
   const displayButton = element.querySelector(".folder-display-button");
   const preview = createFilePreview(element.querySelector(".pane-inspector"));
@@ -256,9 +257,11 @@ function createPane(index) {
   let selectionAnchor = -1;
   let expandedSelection;
   let freeSpace;
-  let folderSize;
-  let sizePending = false;
+  let selectedBytes = 0;
+  let selectedFolders = [];
   let sizeGeneration = 0;
+  let sizeJob;
+  let folderSize;
   function reveal(found) {
     activate();
     setSnapshot(found.pane);
@@ -367,16 +370,69 @@ function createPane(index) {
 
   function updateCount() {
     const expandedEntry = expandedSelection?.entry;
-    const size = [...marked].reduce((sum, index) => {
-      const entry = snapshot.entries[index];
-      return sum + (entry.hasInfo && !entry.directory ? entry.size : 0);
-    }, expandedEntry?.hasInfo && !expandedEntry.directory ? expandedEntry.size : 0);
     const selectedCount = marked.size + Number(Boolean(expandedEntry));
-    const total = size + (folderSize?.bytes ?? 0);
-    const sizeLabel = sizePending ? " · 正在计算大小…" : total || folderSize !== undefined ? ` · ${folderSize?.skipped ? "≥ " : ""}${formatSize(total)}` : "";
-    const capacity = freeSpace === undefined ? "" : ` · ${formatSize(freeSpace)} 可用`;
-    count.textContent = `${snapshot.entries.length} 项${selectedCount ? ` · 已选 ${selectedCount} 项` : ""}${sizeLabel}${capacity}`;
+    const total = selectedBytes + (folderSize?.bytes ?? 0);
+    const parts = sizeJob?.full ? [] : [`${snapshot.entries.length} 项`];
+    if (selectedCount) parts.push(`已选 ${selectedCount} 项`);
+    if (sizeJob?.full) {
+      parts.unshift(total ? `已统计 ${formatSize(total)}` : "正在计算…");
+    } else if (folderSize?.skipped) {
+      parts.push(`≥ ${formatSize(total)}（跳过 ${folderSize.skipped} 个目录）`);
+    } else if (folderSize || (selectedBytes && !selectedFolders.length)) {
+      parts.push(formatSize(total));
+    }
+    if (!sizeJob?.full && freeSpace !== undefined) parts.push(`${formatSize(freeSpace)} 可用`);
+    count.textContent = parts.join(" · ");
+    sizeAction.hidden = browsePreferences.hideStatus || !selectedFolders.length || (sizeJob ? !sizeJob.full : Boolean(folderSize));
+    sizeAction.textContent = sizeJob ? "取消" : "计算大小";
+    sizeAction.title = sizeJob ? "停止统计所选目录" : "完整统计所选目录，文件较多时可能需要较长时间";
   }
+
+  function stopSizeJob() {
+    const job = sizeJob;
+    if (!job) return;
+    sizeJob = undefined;
+    clearTimeout(job.timer);
+    if (job.started) window.go.main.Browser.CancelFolderSizes(index, job.ticket).catch(() => {});
+  }
+
+  async function calculateSize(job) {
+    if (sizeJob !== job) return;
+    job.started = true;
+    try {
+      const result = await window.go.main.Browser.FolderSizes(index, snapshot.revision, selectedFolders, job.ticket, job.full);
+      if (sizeJob !== job) return;
+      folderSize = result.limited ? undefined : result;
+      if (result.skipped) count.title = `已跳过 ${result.skipped} 个无法读取的目录，显示的是大小下限`;
+    } catch (error) {
+      if (sizeJob !== job) return;
+      folderSize = undefined;
+      count.title = String(error?.message ?? error);
+      if (job.full) onError(error);
+    } finally {
+      if (sizeJob === job) {
+        sizeJob = undefined;
+        updateCount();
+      }
+    }
+  }
+
+  window.runtime.EventsOn("xfolder:selection-size", (pane, ticket, bytes) => {
+    if (pane !== index || !sizeJob?.full || sizeJob.ticket !== ticket) return;
+    folderSize = { bytes };
+    updateCount();
+  });
+  sizeAction.addEventListener("click", () => {
+    if (!selectedFolders.length) return;
+    folderSize = undefined;
+    count.title = "";
+    if (sizeJob) stopSizeJob();
+    else {
+      sizeJob = { ticket: ++sizeGeneration, full: true };
+      calculateSize(sizeJob);
+    }
+    updateCount();
+  });
 
   function previewRow() {
     return marked.has(selected) ? selected : marked.values().next().value ?? -1;
@@ -395,28 +451,23 @@ function createPane(index) {
   function updateBrowseContent() {
     preview.update(browsePreferences.preview === "pane" && showInspector(), currentPreviewSelection());
     if (!snapshot || element.hidden) return;
-    const ticket = ++sizeGeneration;
-    const api = window.go.main.Browser;
-    const folders = [...marked].filter(row => snapshot.entries[row].directory && !snapshot.entries[row].symlink);
+    stopSizeJob();
     folderSize = undefined;
     count.title = "";
-    sizePending = !browsePreferences.hideStatus && browsePreferences.folderSizes && folders.length > 0;
-    updateCount();
-    if (!sizePending) {
-      api.CancelFolderSizes(index).catch(() => {});
-      return;
+    const expanded = expandedSelection?.entry;
+    selectedBytes = expanded?.hasInfo && !expanded.directory ? expanded.size : 0;
+    selectedFolders = [];
+    for (const row of marked) {
+      const entry = snapshot.entries[row];
+      if (entry.directory && !entry.symlink) selectedFolders.push(row);
+      else if (entry.hasInfo && !entry.directory) selectedBytes += entry.size;
     }
-    api.FolderSizes(index, snapshot.revision, folders).then(size => {
-      if (ticket !== sizeGeneration) return;
-      folderSize = size;
-      if (size.skipped) count.title = `已跳过 ${size.skipped} 个无法读取的目录`;
-    }).catch(error => {
-      if (ticket === sizeGeneration) count.title = String(error?.message ?? error);
-    }).finally(() => {
-      if (ticket !== sizeGeneration) return;
-      sizePending = false;
-      updateCount();
-    });
+    if (!browsePreferences.hideStatus && browsePreferences.folderSizes && selectedFolders.length) {
+      const job = { ticket: ++sizeGeneration, full: false };
+      sizeJob = job;
+      job.timer = setTimeout(() => calculateSize(job), 300);
+    }
+    updateCount();
   }
 
   function configureBrowse() {
@@ -968,11 +1019,7 @@ function createPane(index) {
         iconObserver?.disconnect();
         colorObserver?.disconnect();
         preview.update(false);
-        if (sizePending) {
-          sizeGeneration++;
-          sizePending = false;
-          window.go.main.Browser.CancelFolderSizes(index).catch(() => {});
-        }
+        stopSizeJob();
         return;
       }
       side.textContent = label;

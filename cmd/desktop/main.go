@@ -52,7 +52,7 @@ type Browser struct {
 	remoteGeneration uint64
 	remoteStartup    context.CancelFunc
 	searches         [browser.MaxPanes]*searchJob
-	sizes            [browser.MaxPanes]*searchJob
+	sizes            [browser.MaxPanes]*selectionSizeJob
 	archivePreviews  [browser.MaxPanes]*searchJob
 	spotlightClient  *rpc.Client
 	ctx              context.Context

@@ -15,6 +15,7 @@ import (
 
 func TestFolderSizeBatchesCacheAndCancellation(t *testing.T) {
 	dir := t.TempDir()
+	t.Cleanup(clearFolderSizes)
 	sub := filepath.Join(dir, "sub")
 	if err := os.Mkdir(sub, 0700); err != nil {
 		t.Fatal(err)
@@ -33,6 +34,7 @@ func TestFolderSizeBatchesCacheAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	settleSizeFixture()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	_, err = cachedFolderSize(ctx, dir, info, ctx.Err, func(int64) { cancel() })
@@ -72,7 +74,10 @@ func TestFolderSizeInaccessibleSubdirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := scanFolderSize(dir, info, t.Context().Err, nil)
+	result, err := cachedFolderSize(t.Context(), dir, info, t.Context().Err, nil)
+	if _, ok := lookupFolderSize(dir, info); ok {
+		t.Fatal("partial size was cached")
+	}
 	if err != nil || result.Bytes != 7 || result.Skipped != 1 {
 		t.Fatalf("partial size %+v: %v", result, err)
 	}
@@ -80,12 +85,13 @@ func TestFolderSizeInaccessibleSubdirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := scanFolderSize(sub, info, t.Context().Err, nil); !errors.Is(err, os.ErrPermission) {
+	if _, err := scanFolderSize(sub, info, t.Context().Err, nil, nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("inaccessible root: %v", err)
 	}
 }
 
 func TestFolderSizeSharedScanLeavesSlotForOtherDirectories(t *testing.T) {
+	t.Cleanup(clearFolderSizes)
 	dir := t.TempDir()
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -153,6 +159,8 @@ func TestSelectionSizeBudgetAndManualRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	settleSizeFixture()
+	t.Cleanup(clearFolderSizes)
 	w, err := browser.Launch([]string{"--state", filepath.Join(t.TempDir(), "state.json")}, [2]string{root, root})
 	if err != nil {
 		t.Fatal(err)
@@ -166,6 +174,9 @@ func TestSelectionSizeBudgetAndManualRetry(t *testing.T) {
 	path, info, err := w.SelectedPath(0, view.Revision, rows[1])
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := b.CachedFolderSizes(0, view.Revision, rows); err != nil || !got.Limited {
+		t.Fatalf("cache-only miss started a scan: %+v, %v", got, err)
 	}
 	// Simulate another pane still scanning the second folder.
 	wait := make(chan struct{})
@@ -189,6 +200,13 @@ func TestSelectionSizeBudgetAndManualRetry(t *testing.T) {
 			t.Fatalf("full=%v: %+v, %v", full, got, err)
 		}
 	}
+	other, err := w.Navigate(1, browser.Refresh, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.CachedFolderSizes(1, other.Revision, rows); err != nil || got.Limited || got.Bytes != 6 {
+		t.Fatalf("cross-pane cache hit: %+v, %v", got, err)
+	}
 }
 
 func TestCancelSelectionSizeMatchesTicket(t *testing.T) {
@@ -204,5 +222,117 @@ func TestCancelSelectionSizeMatchesTicket(t *testing.T) {
 	b.CancelFolderSizes(0, 2)
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("current scan was not canceled")
+	}
+}
+
+// macOS can deliver creation events from test setup after a stream starts.
+func settleSizeFixture() {
+	if runtime.GOOS == "darwin" {
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func TestFolderSizeNestedChanges(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(clearFolderSizes)
+	nested := filepath.Join(dir, "sub", "nested")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(nested, "file")
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(file, "abc")
+	settleSizeFixture()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int64, scan bool) {
+		t.Helper()
+		scanned := false
+		got, err := cachedFolderSize(t.Context(), dir, info, t.Context().Err, func(int64) { scanned = true })
+		if err != nil || got.Bytes != want || scanned != scan {
+			t.Fatalf("size=%+v, scanned=%v, error=%v; want %d bytes, scanned=%v", got, scanned, err, want, scan)
+		}
+	}
+	waitForChange := func() {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			if _, ok := lookupFolderSize(dir, info); !ok {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("nested change did not invalidate cached total")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	check(3, true)
+	check(3, false)
+	// Deliberately reuse the original root metadata for every lookup.
+	write(file, "longer")
+	waitForChange()
+	check(6, true)
+	check(6, false)
+	other := filepath.Join(nested, "other")
+	write(other, "1234")
+	waitForChange()
+	check(10, true)
+	if err := os.Rename(other, filepath.Join(t.TempDir(), "moved")); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange()
+	check(6, true)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	waitForChange()
+	check(0, true)
+	check(0, false)
+	clearFolderSizes()
+	if _, ok := lookupFolderSize(dir, info); ok {
+		t.Fatal("cache entry survived shutdown")
+	}
+}
+
+type testSizeWatch struct{ closed bool }
+
+func (w *testSizeWatch) observe(*os.File) bool { return true }
+func (w *testSizeWatch) unchanged() bool       { return !w.closed }
+func (w *testSizeWatch) close()                { w.closed = true }
+
+func TestFolderSizeCacheEviction(t *testing.T) {
+	clearFolderSizes()
+	t.Cleanup(clearFolderSizes)
+	info, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	watches := make([]testSizeWatch, folderSizeCacheLimit+1)
+	for i := range watches {
+		if i == folderSizeCacheLimit {
+			// Reuse the oldest entry so the second one should be evicted.
+			if _, ok := lookupFolderSize("0", info); !ok {
+				t.Fatal("oldest entry missing before eviction")
+			}
+		}
+		storeFolderSize(fmt.Sprint(i), &folderSizeCacheEntry{info: info, watch: &watches[i]})
+	}
+	for i, watch := range watches {
+		if watch.closed != (i == 1) {
+			t.Fatalf("unexpected watch state at %d: closed=%v", i, watch.closed)
+		}
+	}
+	clearFolderSizes()
+	for i, watch := range watches {
+		if !watch.closed {
+			t.Fatalf("leaked watch at %d", i)
+		}
 	}
 }

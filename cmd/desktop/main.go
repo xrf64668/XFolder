@@ -414,6 +414,7 @@ func run(args []string) error {
 			return false
 		},
 		OnShutdown: func(context.Context) {
+			clearFolderSizes()
 			app.terminals.shutdown()
 			app.closeServers()
 			activeDesktop.Store(nil)

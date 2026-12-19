@@ -36,7 +36,18 @@ const sharedPreview = createFilePreview(workspaceInspector);
 bindPreviewDivider(document.querySelector("#preview-divider"), workspaceInspector);
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 const sizeFormat = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 });
-const folderSizeResults = new Map();
+// Hints avoid bridge calls for untouched rows. Only Go can validate a total.
+const folderSizeHints = new Set();
+const folderSizeLabels = new WeakMap();
+function sizeKey(view, row) {
+  return JSON.stringify([view.path, view.entries[row].name]);
+}
+function rememberSize(view, row) {
+  const key = sizeKey(view, row);
+  folderSizeHints.delete(key);
+  folderSizeHints.add(key);
+  if (folderSizeHints.size > 256) folderSizeHints.delete(folderSizeHints.values().next().value);
+}
 const folderSizeProgress = new Map();
 window.runtime.EventsOn("xfolder:folder-size", (pane, revision, row, bytes) => {
   folderSizeProgress.get(`${pane}/${revision}/${row}`)?.(bytes);
@@ -393,16 +404,27 @@ function createPane(index) {
     if (!job) return;
     sizeJob = undefined;
     clearTimeout(job.timer);
-    if (job.started) window.go.main.Browser.CancelFolderSizes(index, job.ticket).catch(() => {});
+    if (job.started && !job.cacheOnly) window.go.main.Browser.CancelFolderSizes(index, job.ticket).catch(() => {});
   }
 
   async function calculateSize(job) {
     if (sizeJob !== job) return;
     job.started = true;
     try {
-      const result = await window.go.main.Browser.FolderSizes(index, snapshot.revision, selectedFolders, job.ticket, job.full);
+      const api = window.go.main.Browser;
+      const result = job.cacheOnly
+        ? await api.CachedFolderSizes(index, snapshot.revision, selectedFolders)
+        : await api.FolderSizes(index, snapshot.revision, selectedFolders, job.ticket, job.full);
       if (sizeJob !== job) return;
       folderSize = result.limited ? undefined : result;
+      if (folderSize && !result.skipped) {
+        for (const row of selectedFolders) rememberSize(snapshot, row);
+      }
+      if (selectedFolders.length === 1) {
+        const row = selectedFolders[0];
+        if (!folderSize || result.skipped) folderSizeHints.delete(sizeKey(snapshot, row));
+        folderSizeLabels.get(snapshot.entries[row])?.(folderSize);
+      }
       if (result.skipped) count.title = `已跳过 ${result.skipped} 个无法读取的目录，显示的是大小下限`;
     } catch (error) {
       if (sizeJob !== job) return;
@@ -462,8 +484,10 @@ function createPane(index) {
       if (entry.directory && !entry.symlink) selectedFolders.push(row);
       else if (entry.hasInfo && !entry.directory) selectedBytes += entry.size;
     }
-    if (!browsePreferences.hideStatus && browsePreferences.folderSizes && selectedFolders.length) {
-      const job = { ticket: ++sizeGeneration, full: false };
+    const cacheOnly = !browsePreferences.folderSizes;
+    if (!browsePreferences.hideStatus && selectedFolders.length &&
+        (!cacheOnly || selectedFolders.every(row => folderSizeHints.has(sizeKey(snapshot, row))))) {
+      const job = { ticket: ++sizeGeneration, full: false, cacheOnly };
       sizeJob = job;
       job.timer = setTimeout(() => calculateSize(job), 300);
     }
@@ -570,7 +594,7 @@ function createPane(index) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "folder-size-button entry-detail size-column";
-    const key = JSON.stringify([view.path, entry.name, entry.modified]);
+    const key = sizeKey(view, row);
     let calculating = false;
     function show(result) {
       const size = result ? (result.skipped ? "≥ " : "") + formatSize(result.bytes) : "";
@@ -579,16 +603,22 @@ function createPane(index) {
       button.title = size ? `${entry.name} · ${size}${note} · 点击更新` : "计算目录大小";
       button.setAttribute("aria-label", size ? `${entry.name} 大小 ${size}${note}，点击更新` : `计算 ${entry.name} 的大小`);
     }
-    function cached() {
-      const result = folderSizeResults.get(key);
-      if (result && result.expiresAt > Date.now()) return result;
-      folderSizeResults.delete(key);
+    show();
+    let pending = folderSizeHints.has(key);
+    folderSizeLabels.set(entry, result => {
+      pending = false;
+      if (current() && !calculating) show(result);
+    });
+    if (pending) {
+      window.go.main.Browser.CachedFolderSizes(index, view.revision, [row]).then(result => {
+        if (!pending || !current()) return;
+        if (result.limited) folderSizeHints.delete(key);
+        else show(result);
+      }).catch(() => {});
     }
-    show(cached());
     button.addEventListener("click", async () => {
       if (calculating || !current()) return;
-      const result = cached();
-      if (result) { show(result); return; }
+      pending = false;
       calculating = true;
       button.setAttribute("aria-busy", "true");
       button.textContent = "排队中";
@@ -602,11 +632,15 @@ function createPane(index) {
       folderSizeProgress.set(job, updateProgress);
       try {
         const size = await window.go.main.Browser.FolderSize(index, view.revision, row);
-        if (!folderSizeResults.has(key) && folderSizeResults.size >= 256) {
-          folderSizeResults.delete(folderSizeResults.keys().next().value);
+        if (size.skipped) folderSizeHints.delete(key);
+        else rememberSize(view, row);
+        if (current()) {
+          show(size);
+          if (selectedFolders.length === 1 && selectedFolders[0] === row && !sizeJob) {
+            folderSize = size;
+            updateCount();
+          }
         }
-        folderSizeResults.set(key, size);
-        if (current()) show(size);
       } catch (error) {
         if (current()) {
           show();

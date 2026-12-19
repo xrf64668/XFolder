@@ -15,7 +15,6 @@ import (
 )
 
 const automaticSizeBudget = 200 * time.Millisecond
-const folderSizeTTL = 30 * time.Second
 const folderSizeCacheLimit = 256
 
 type selectionSizeJob struct {
@@ -24,13 +23,24 @@ type selectionSizeJob struct {
 }
 
 type folderSizeResult struct {
-	Limited   bool  `json:"limited,omitempty"`
-	Skipped   int   `json:"skipped,omitempty"`
-	Bytes     int64 `json:"bytes"`
-	ExpiresAt int64 `json:"expiresAt"`
+	Limited bool  `json:"limited,omitempty"`
+	Skipped int   `json:"skipped,omitempty"`
+	Bytes   int64 `json:"bytes"`
+}
+
+// Only reuse totals for trees monitored from before the first directory read.
+// A failed subscription must never turn into an unverified cache hit.
+type sizeWatch interface {
+	observe(*os.File) bool
+	unchanged() bool
+	close()
 }
 
 type folderSizeCacheEntry struct {
+	mu       sync.Mutex
+	watch    sizeWatch
+	lastUsed uint64 // guarded by folderSizeCache
+
 	info os.FileInfo
 	folderSizeResult
 }
@@ -40,8 +50,9 @@ var folderSizeRequests = make(chan struct{}, 16)
 var folderSizeCache = struct {
 	sync.Mutex
 	running map[string]chan struct{}
-	entries map[string]folderSizeCacheEntry
-}{entries: make(map[string]folderSizeCacheEntry), running: make(map[string]chan struct{})}
+	clock   uint64
+	entries map[string]*folderSizeCacheEntry
+}{entries: make(map[string]*folderSizeCacheEntry), running: make(map[string]chan struct{})}
 
 func (b *Browser) FolderSizes(pane int, revision uint64, rows []int, ticket uint64, full bool) (folderSizeResult, error) {
 	if pane < 0 || pane >= len(b.sizes) {
@@ -80,14 +91,19 @@ func (b *Browser) FolderSizes(pane int, revision uint64, rows []int, ticket uint
 			}
 		}
 	}
-	size, err := b.selectionSize(ctx, pane, revision, rows, progress)
+	size, err := b.selectionSize(ctx, pane, revision, rows, progress, false)
 	if !full && errors.Is(err, context.DeadlineExceeded) {
 		return folderSizeResult{Limited: true}, nil
 	}
 	return size, err
 }
 
-func (b *Browser) selectionSize(ctx context.Context, pane int, revision uint64, rows []int, progress func(int64)) (folderSizeResult, error) {
+// CachedFolderSizes never starts a scan, even when automatic sizing is disabled.
+func (b *Browser) CachedFolderSizes(pane int, revision uint64, rows []int) (folderSizeResult, error) {
+	return b.selectionSize(context.Background(), pane, revision, rows, nil, true)
+}
+
+func (b *Browser) selectionSize(ctx context.Context, pane int, revision uint64, rows []int, progress func(int64), cacheOnly bool) (folderSizeResult, error) {
 	var size folderSizeResult
 	var report func(int64)
 	if progress != nil {
@@ -104,9 +120,18 @@ func (b *Browser) selectionSize(ctx context.Context, pane int, revision uint64, 
 		if !expected.IsDir() {
 			continue
 		}
-		result, err := cachedFolderSize(ctx, path, expected, ctx.Err, report)
-		if err != nil {
-			return folderSizeResult{}, err
+		var result folderSizeResult
+		if cacheOnly {
+			var ok bool
+			result, ok = lookupFolderSize(path, expected)
+			if !ok {
+				return folderSizeResult{Limited: true}, nil
+			}
+		} else {
+			result, err = cachedFolderSize(ctx, path, expected, ctx.Err, report)
+			if err != nil {
+				return folderSizeResult{}, err
+			}
 		}
 		if result.Bytes > math.MaxInt64-size.Bytes {
 			return folderSizeResult{}, errors.New("目录大小超出可显示范围")
@@ -154,15 +179,71 @@ func sameFolderSizeSource(expected, current os.FileInfo) bool {
 	return current.IsDir() && os.SameFile(expected, current) && expected.ModTime().Equal(current.ModTime())
 }
 
+func (e *folderSizeCacheEntry) close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.watch != nil {
+		e.watch.close()
+		e.watch = nil
+	}
+}
+
 func lookupFolderSize(path string, info os.FileInfo) (folderSizeResult, bool) {
 	folderSizeCache.Lock()
-	defer folderSizeCache.Unlock()
-	entry, ok := folderSizeCache.entries[path]
-	if ok && (entry.ExpiresAt <= time.Now().UnixMilli() || !sameFolderSizeSource(info, entry.info)) {
-		delete(folderSizeCache.entries, path)
-		ok = false
+	entry := folderSizeCache.entries[path]
+	if entry != nil {
+		folderSizeCache.clock++
+		entry.lastUsed = folderSizeCache.clock
 	}
-	return entry.folderSizeResult, ok
+	folderSizeCache.Unlock()
+	if entry == nil {
+		return folderSizeResult{}, false
+	}
+	// Never wait for filesystem notifications under the shared cache lock.
+	entry.mu.Lock()
+	valid := entry.watch != nil && sameFolderSizeSource(info, entry.info) && entry.watch.unchanged()
+	entry.mu.Unlock()
+	if valid {
+		return entry.folderSizeResult, true
+	}
+	folderSizeCache.Lock()
+	if folderSizeCache.entries[path] == entry {
+		delete(folderSizeCache.entries, path)
+	}
+	folderSizeCache.Unlock()
+	entry.close()
+	return folderSizeResult{}, false
+}
+
+func storeFolderSize(path string, entry *folderSizeCacheEntry) {
+	folderSizeCache.Lock()
+	old := folderSizeCache.entries[path]
+	if old == nil && len(folderSizeCache.entries) >= folderSizeCacheLimit {
+		var oldest string
+		for key, value := range folderSizeCache.entries {
+			if old == nil || value.lastUsed < old.lastUsed {
+				oldest, old = key, value
+			}
+		}
+		delete(folderSizeCache.entries, oldest)
+	}
+	folderSizeCache.clock++
+	entry.lastUsed = folderSizeCache.clock
+	folderSizeCache.entries[path] = entry
+	folderSizeCache.Unlock()
+	if old != nil {
+		old.close()
+	}
+}
+
+func clearFolderSizes() {
+	folderSizeCache.Lock()
+	entries := folderSizeCache.entries
+	folderSizeCache.entries = make(map[string]*folderSizeCacheEntry)
+	folderSizeCache.Unlock()
+	for _, entry := range entries {
+		entry.close()
+	}
 }
 
 func cachedFolderSize(ctx context.Context, path string, info os.FileInfo, current func() error, progress func(int64)) (folderSizeResult, error) {
@@ -208,28 +289,25 @@ func cachedFolderSize(ctx context.Context, path string, info os.FileInfo, curren
 	if result, ok := lookupFolderSize(path, info); ok {
 		return result, nil
 	}
-	result, err := scanFolderSize(path, info, current, progress)
-	if err != nil {
-		return folderSizeResult{}, err
-	}
-	result.ExpiresAt = time.Now().Add(folderSizeTTL).UnixMilli()
-	folderSizeCache.Lock()
-	defer folderSizeCache.Unlock()
-	if len(folderSizeCache.entries) >= folderSizeCacheLimit {
-		var oldest string
-		var expires int64
-		for key, entry := range folderSizeCache.entries {
-			if oldest == "" || entry.ExpiresAt < expires {
-				oldest, expires = key, entry.ExpiresAt
-			}
+	watch := newSizeWatch(path)
+	observe := func(dir *os.File) {
+		if watch != nil && !watch.observe(dir) {
+			watch.close()
+			watch = nil
 		}
-		delete(folderSizeCache.entries, oldest)
 	}
-	folderSizeCache.entries[path] = folderSizeCacheEntry{info: info, folderSizeResult: result}
-	return result, nil
+	result, err := scanFolderSize(path, info, current, progress, observe)
+	if watch != nil {
+		if err != nil || result.Skipped != 0 {
+			watch.close()
+		} else {
+			storeFolderSize(path, &folderSizeCacheEntry{info: info, watch: watch, folderSizeResult: result})
+		}
+	}
+	return result, err
 }
 
-func scanFolderSize(path string, expected os.FileInfo, current func() error, progress func(int64)) (folderSizeResult, error) {
+func scanFolderSize(path string, expected os.FileInfo, current func() error, progress func(int64), observe func(*os.File)) (folderSizeResult, error) {
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return folderSizeResult{}, err
@@ -254,6 +332,9 @@ func scanFolderSize(path string, expected os.FileInfo, current func() error, pro
 			return err
 		}
 		defer dir.Close()
+		if observe != nil {
+			observe(dir)
+		}
 		opened, err := dir.Stat()
 		if err != nil {
 			return err
